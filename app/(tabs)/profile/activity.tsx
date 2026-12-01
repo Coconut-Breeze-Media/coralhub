@@ -4,10 +4,11 @@
  * Displays all user activities in chronological order (most recent first)
  */
 
-import { View, Text, ScrollView, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, ScrollView, ActivityIndicator, Pressable, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useCurrentMember, useUserActivity } from '../../../hooks';
 import { useState } from 'react';
+import { htmlToPlainText } from '../../../lib/postContent';
 
 // Activity type labels for better display
 const ACTIVITY_TYPE_LABELS: Record<string, string> = {
@@ -39,7 +40,7 @@ const ACTIVITY_TYPE_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 
 export default function ActivityScreen() {
   const { data: member } = useCurrentMember();
-  const { data: activities, isLoading, refetch } = useUserActivity(member?.id || 0);
+  const { data: activities, isLoading, isError, refetch } = useUserActivity(member?.id || 0);
   const [refreshing, setRefreshing] = useState(false);
 
   const onRefresh = async () => {
@@ -93,6 +94,42 @@ export default function ActivityScreen() {
             <ActivityIndicator size="large" color="#2563eb" />
             <Text style={{ marginTop: 12, color: '#6b7280' }}>Loading activities...</Text>
           </View>
+        ) : isError ? (
+          <View
+            style={{
+              backgroundColor: '#fff',
+              borderRadius: 12,
+              padding: 32,
+              alignItems: 'center',
+              borderWidth: 1,
+              borderColor: '#e5e7eb',
+            }}
+          >
+            <Ionicons name="cloud-offline-outline" size={40} color="#9ca3af" />
+            <Text style={{ marginTop: 12, fontSize: 17, fontWeight: '700', color: '#1f2937' }}>
+              Activity could not be loaded
+            </Text>
+            <Text style={{ marginTop: 6, fontSize: 14, color: '#6b7280', textAlign: 'center' }}>
+              Check your connection and try again.
+            </Text>
+            <Pressable
+              onPress={() => void refetch()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading activity"
+              style={({ pressed }) => ({
+                marginTop: 16,
+                minHeight: 44,
+                paddingHorizontal: 20,
+                borderRadius: 12,
+                backgroundColor: '#0077b6',
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: pressed ? 0.8 : 1,
+              })}
+            >
+              <Text style={{ color: '#fff', fontWeight: '700' }}>Try again</Text>
+            </Pressable>
+          </View>
         ) : activities && activities.length > 0 ? (
           <View style={{ gap: 12 }}>
             {activities.map((activity, index) => (
@@ -136,14 +173,22 @@ export default function ActivityScreen() {
                       {getActivityLabel(activity.type)}
                     </Text>
                     
-                    {activity.content?.rendered && activity.content.rendered.trim() !== '' && (
+                    {htmlToPlainText(
+                      typeof activity.content === 'string'
+                        ? activity.content
+                        : activity.content?.rendered || activity.content?.raw || ''
+                    ) ? (
                       <Text
                         style={{ fontSize: 14, color: '#4b5563', marginBottom: 6, lineHeight: 20 }}
                         numberOfLines={3}
                       >
-                        {activity.content.rendered.replace(/<[^>]*>/g, '')}
+                        {htmlToPlainText(
+                          typeof activity.content === 'string'
+                            ? activity.content
+                            : activity.content?.rendered || activity.content?.raw || ''
+                        )}
                       </Text>
-                    )}
+                    ) : null}
 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Ionicons name="time-outline" size={14} color="#9ca3af" />

@@ -300,15 +300,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="profile/contact"
-        options={{
-          href: null,
-          title: 'Contact Us',
-          headerTitle: brandHeaderTitle('Contact Us'),
-          headerLeft: () => <BackButton fallbackRoute={ROUTES.PROFILE} />,
-        }}
-      />
-      <Tabs.Screen
         name="profile/terms"
         options={{
           href: null,

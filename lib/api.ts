@@ -34,6 +34,7 @@ import {
 import { convertToJPEG, preparePostImage } from './imageHelpers';
 import { API_BASE_URL, SITE_URL } from './config';
 import { createTokenRefreshCoordinator, isRefreshExemptPath, replacementBearer } from './tokenRefresh';
+import { dedupeActivitiesById, normalizeActivityCommentCount } from './activityPresentation';
 
 // Re-export so callers can `import { MembershipLevel } from '../lib/api'`.
 export type { MembershipLevel, MembershipResponse, PremiumResource } from '../types';
@@ -1003,8 +1004,36 @@ export async function getXProfileGroupsForUser(
 export async function getUserActivity(
   userId: number,
   token: string
-): Promise<any[]> {
-  return authedFetch<any[]>(`/buddypress/v1/activity?user_id=${userId}`, token);
+): Promise<import('../types').BPActivity[]> {
+  const perPage = 100;
+  const activities: import('../types').BPActivity[] = [];
+  const seenPages = new Set<string>();
+
+  for (let page = 1; ; page += 1) {
+    const params = new URLSearchParams({
+      user_id: String(userId),
+      page: String(page),
+      per_page: String(perPage),
+      order: 'desc',
+    });
+    const res = await fetchWithTimeout(`${API}/buddypress/v1/activity?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await assertOk(res);
+    const batch = ((await res.json()) as import('../types').BPActivity[]).map(
+      normalizeActivityCommentCount
+    );
+    const signature = batch.map((activity) => activity.id).join(',');
+    if (!batch.length || seenPages.has(signature)) break;
+    seenPages.add(signature);
+    activities.push(...batch);
+
+    const totalPagesHeader = res.headers.get('X-WP-TotalPages');
+    const totalPages = totalPagesHeader ? Number(totalPagesHeader) : Number.NaN;
+    if (batch.length < perPage || (Number.isFinite(totalPages) && page >= totalPages)) break;
+  }
+
+  return dedupeActivitiesById(activities);
 }
 
 // ---------- BuddyPress Friends API ----------
@@ -1370,7 +1399,9 @@ export async function getActivityFeed(
   });
   
   await assertOk(res);
-  const activities: import('../types').BPActivity[] = await res.json();
+  const activities = ((await res.json()) as import('../types').BPActivity[]).map(
+    normalizeActivityCommentCount
+  );
 
   const total = parseInt(res.headers.get('X-WP-Total') || '0', 10);
   const pages = parseInt(res.headers.get('X-WP-TotalPages') || '1', 10);
@@ -1414,7 +1445,7 @@ export async function getActivityById(
     token
   );
 
-  return Array.isArray(result) ? result[0] : result;
+  return normalizeActivityCommentCount(Array.isArray(result) ? result[0] : result);
 }
 
 /**
@@ -1564,10 +1595,11 @@ export async function sharePost(
   originalActivityId: number,
   postUrl: string,
   token: string,
-  content?: string
+  content?: string,
+  groupId?: number
 ): Promise<import('../types').BPActivity> {
   const trimmedContent = content?.trim() || '';
-  const requestKey = JSON.stringify([token, originalActivityId, postUrl, trimmedContent]);
+  const requestKey = JSON.stringify([token, originalActivityId, postUrl, trimmedContent, groupId || null]);
   const existingRequest = sharePostRequestsInFlight.get(requestKey);
 
   if (existingRequest) {
@@ -1578,9 +1610,10 @@ export async function sharePost(
   // `activity_share` is not a BuddyPress type on this site, so those posts
   // never appeared. The note and the original link are the post.
   const data = {
-    component: 'activity',
+    component: groupId ? 'groups' : 'activity',
     type: 'activity_update',
     content: [trimmedContent, postUrl].filter(Boolean).join('\n\n') || 'Shared a post',
+    ...(groupId ? { primary_item_id: groupId } : {}),
   };
 
   const request = (async () => {
@@ -2003,6 +2036,7 @@ export async function getGroupActivity(
   queryParams.append('group_id', groupId.toString());
   queryParams.append('per_page', (params?.per_page || 20).toString());
   queryParams.append('order', params?.order || 'desc');
+  queryParams.append('display_comments', 'threaded');
 
   if (params?.page) {
     queryParams.append('page', params.page.toString());
@@ -2038,11 +2072,16 @@ export async function getGroupActivity(
   // Handle both array response and paginated response format
   const result: import('../types').ActivityFeedResponse = Array.isArray(response)
     ? {
-        activities: response,
+        activities: response.map(normalizeActivityCommentCount),
         total: Number.isFinite(headerTotal) ? headerTotal : response.length,
         pages: Number.isFinite(headerPages) ? headerPages : 1,
       }
-    : (response as import('../types').ActivityFeedResponse);
+    : {
+        ...(response as import('../types').ActivityFeedResponse),
+        activities: ((response as import('../types').ActivityFeedResponse).activities || []).map(
+          normalizeActivityCommentCount
+        ),
+      };
 
   return result;
 }

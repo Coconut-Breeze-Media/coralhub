@@ -7,6 +7,7 @@ import {
   mapBetterMessagesSend,
   mapBetterMessagesThread,
 } from '../lib/betterMessages.ts';
+import { getMessageTextValue } from '../lib/messagePresentation.ts';
 
 assert.equal(betterMessagesTimeToIso(1_700_000_000), '2023-11-14T22:13:20.000Z');
 assert.equal(betterMessagesError({ errors: { friends: 'You can only message friends.' } }), 'You can only message friends.');
@@ -62,5 +63,10 @@ const sentMessages = Array.isArray(sent.messages) ? sent.messages : [];
 assert.equal(sent.thread_id, 9);
 assert.equal(sentMessages[0]?.sender_id, 3);
 assert.equal(sentMessages[0]?.message && typeof sentMessages[0].message === 'object' ? sentMessages[0].message.raw : '', 'Sent');
+
+assert.equal(getMessageTextValue('&#128532;'), '😔');
+assert.equal(getMessageTextValue('&#x1F614;'), '😔');
+assert.equal(getMessageTextValue('&amp;#128532; &amp;#128588;'), '😔 🙌');
+assert.equal(getMessageTextValue('Research &amp; conservation'), 'Research & conservation');
 
 console.log('ok - better messages mapping');

@@ -194,3 +194,20 @@ export function toAbsoluteUrl(url: string | null | undefined): string | undefine
   if (trimmed.startsWith('//')) return `https:${trimmed}`;
   return trimmed;
 }
+
+/** Stable identity for deduplicating the same image across HTML and preview metadata. */
+export function canonicalImageUrlKey(value: string | null | undefined): string {
+  const absolute = toAbsoluteUrl(value ? decodeHtmlEntities(value) : value);
+  if (!absolute) return '';
+
+  try {
+    const url = new URL(absolute);
+    url.hash = '';
+    const path = decodeURIComponent(url.pathname).replace(/\/+$/, '').toLowerCase();
+    // WordPress/CDN image-size query parameters still refer to the same image.
+    const query = /\.(?:avif|gif|jpe?g|png|svg|webp)$/i.test(path) ? '' : url.search;
+    return `${url.host.toLowerCase()}${path}${query}`;
+  } catch {
+    return absolute.trim().toLowerCase();
+  }
+}

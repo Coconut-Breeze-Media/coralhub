@@ -104,14 +104,14 @@ export function useUploadGroupAvatar(token: string | null) {
  * @param token - JWT authentication token
  * @param max - Maximum number of groups to return (0 = all)
  */
-export function useMyGroups(token: string | null, max?: number) {
+export function useMyGroups(token: string | null, max?: number, enabled: boolean = true) {
   return useQuery({
     queryKey: ['groups', 'me', max || 'all'] as const,
     queryFn: async () => {
       if (!token) throw new Error('No authentication token');
       return getMyGroups(token, { max, context: 'view' });
     },
-    enabled: !!token,
+    enabled: !!token && enabled,
     staleTime: 5 * 60 * 1000, // 5 minutes - groups don't change frequently
     gcTime: 10 * 60 * 1000, // 10 minutes - keep in cache
     refetchOnWindowFocus: false,

@@ -284,7 +284,15 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 13, fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 4 },
   fieldValue: { fontSize: 15, color: '#111827', lineHeight: 21 },
   tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tag: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: '#e0f2fe' },
-  tagText: { fontSize: 14, color: '#075985', fontWeight: '600' },
+  tag: {
+    maxWidth: '100%',
+    alignSelf: 'flex-start',
+    flexShrink: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#e0f2fe',
+  },
+  tagText: { flexShrink: 1, fontSize: 14, lineHeight: 20, color: '#075985', fontWeight: '600' },
   emptyText: { textAlign: 'center', color: '#6b7280', fontSize: 14 },
 });

@@ -23,28 +23,36 @@ function normalizeMessageWhitespace(value: string): string {
 }
 
 export function decodeHtmlEntities(value: string): string {
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity) => {
-    if (!entity) return match;
+  let decoded = value;
 
-    if (entity.startsWith('#')) {
-      const isHex = entity[1]?.toLowerCase() === 'x';
-      const numericValue = isHex
-        ? Number.parseInt(entity.slice(2), 16)
-        : Number.parseInt(entity.slice(1), 10);
+  // Better Messages can return values escaped by both its transport and the
+  // WordPress REST layer (`&amp;#128532;`). Decode a bounded number of times so
+  // nested entities become unicode without risking an unbounded loop.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = decoded.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity) => {
+      if (!entity) return match;
 
-      if (!Number.isFinite(numericValue) || numericValue <= 0) {
-        return match;
+      if (entity.startsWith('#')) {
+        const isHex = entity[1]?.toLowerCase() === 'x';
+        const numericValue = isHex
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number.parseInt(entity.slice(1), 10);
+
+        if (!Number.isFinite(numericValue) || numericValue <= 0) return match;
+        try {
+          return String.fromCodePoint(numericValue);
+        } catch {
+          return match;
+        }
       }
 
-      try {
-        return String.fromCodePoint(numericValue);
-      } catch {
-        return match;
-      }
-    }
+      return NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? match;
+    });
+    if (next === decoded) break;
+    decoded = next;
+  }
 
-    return NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? match;
-  });
+  return decoded;
 }
 
 export function stripMessageHtml(value: string): string {

@@ -105,7 +105,7 @@ class Coral_Activity_Enhancements {
         }, $html);
     }
 
-    /** BuddyPress REST: never send emoji images as <img> markup. */
+    /** BuddyPress REST: normalize emoji markup and include the comment total. */
     public function replace_emoji_images_in_response($response, $request, $activity) {
         if (!($response instanceof WP_REST_Response)) {
             return $response;
@@ -114,8 +114,14 @@ class Coral_Activity_Enhancements {
         $data = $response->get_data();
         if (isset($data['content']['rendered'])) {
             $data['content']['rendered'] = self::replace_emoji_images($data['content']['rendered']);
-            $response->set_data($data);
         }
+        $activity_id = is_object($activity) && isset($activity->id)
+            ? (int) $activity->id
+            : (isset($data['id']) ? (int) $data['id'] : 0);
+        if ($activity_id && function_exists('bp_activity_get_comment_count')) {
+            $data['comment_count'] = (int) bp_activity_get_comment_count($activity_id);
+        }
+        $response->set_data($data);
 
         return $response;
     }

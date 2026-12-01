@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseOpenGraph } from '../lib/linkPreview.ts';
+import { canonicalImageUrlKey } from '../lib/postContent.ts';
 
 const html = `
 <html><head>
@@ -27,5 +28,18 @@ assert.equal(card?.title, 'Only twitter');
 assert.equal(card?.image, 'https://cdn.example.com/card.png');
 
 assert.equal(parseOpenGraph('<html></html>', 'https://example.com'), null);
+
+const entities = parseOpenGraph(
+  '<meta property="og:title" content="Global Search &amp;#8211; CoRR &amp;amp; Reef">' +
+    '<meta property="og:description" content="Research &amp; conservation">',
+  'https://example.com/search'
+);
+assert.equal(entities?.title, 'Global Search – CoRR & Reef');
+assert.equal(entities?.description, 'Research & conservation');
+
+assert.equal(
+  canonicalImageUrlKey('https://cdn.example.com/reef.jpg?width=1200&amp;height=630'),
+  canonicalImageUrlKey('https://cdn.example.com/reef.jpg?width=600')
+);
 
 console.log('ok - open graph parser');

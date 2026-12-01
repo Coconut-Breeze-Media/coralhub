@@ -241,6 +241,7 @@ export function useCreatePost(token: string | null) {
       // Reconcile active views with WordPress right away. The optimistic cache
       // insert above prevents any visual delay while that request is in flight.
       queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['profile', 'activity'] });
     },
   });
 }
@@ -365,16 +366,33 @@ export function useSharePost(token: string | null) {
       activityId,
       postUrl,
       content,
+      groupId,
     }: {
       activityId: number;
       postUrl: string;
       content?: string;
+      groupId?: number;
     }) => {
       if (!token) throw new Error('No authentication token');
-      return sharePost(activityId, postUrl, token, content ? encodeEmojiEntities(content) : content);
+      return sharePost(
+        activityId,
+        postUrl,
+        token,
+        content ? encodeEmojiEntities(content) : content,
+        groupId
+      );
     },
-    onSuccess: (activity) => {
-      if (activity?.id) {
+    onSuccess: (activity, { groupId }) => {
+      if (activity?.id && groupId) {
+        queryClient.getQueriesData<any>({ queryKey: ['groups', 'activity'] }).forEach(([key, previous]) => {
+          const keyParts = key as Array<string | number>;
+          const isSpecificGroup = Number(keyParts[2]) === groupId || Number(keyParts[3]) === groupId;
+          const isAllGroupsFeed = keyParts[2] === 'all' && String(keyParts[3]).split(',').includes(String(groupId));
+          if (isSpecificGroup || isAllGroupsFeed) {
+            queryClient.setQueryData(key, prependActivityToGroupData(previous, activity));
+          }
+        });
+      } else if (activity?.id) {
         queryClient.setQueriesData<ActivityInfiniteData | undefined>(
           { queryKey: ['activity', 'feed'] },
           (previous) => prependActivityToInfiniteData(previous, activity)
@@ -382,6 +400,11 @@ export function useSharePost(token: string | null) {
       }
       // Reconcile the open feed only. The prepend above is what the user sees.
       queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['profile', 'activity'] });
+      if (groupId) {
+        queryClient.invalidateQueries({ queryKey: ['groups', 'activity'], refetchType: 'active' });
+        queryClient.invalidateQueries({ queryKey: ['groups', 'detail', groupId] });
+      }
     },
     onError: (error, { activityId }) => {
       if (isNotFoundError(error)) {
@@ -576,6 +599,7 @@ export function useUpdatePost(token: string | null) {
       // not just in the News Feed. Active views reconcile; the optimistic
       // patch above is what the user sees immediately.
       queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['profile', 'activity'] });
       queryClient.invalidateQueries({ queryKey: ['groups', 'activity'], refetchType: 'active' });
     },
   });
@@ -700,6 +724,7 @@ export function useCreateGroupPost(token: string | null) {
         }
       });
       queryClient.invalidateQueries({ queryKey: ['activity'], refetchType: 'active' });
+      queryClient.invalidateQueries({ queryKey: ['profile', 'activity'] });
       queryClient.invalidateQueries({ queryKey: ['groups', 'activity'], refetchType: 'active' });
       queryClient.invalidateQueries({ queryKey: ['groups'] });
     },

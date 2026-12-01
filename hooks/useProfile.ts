@@ -60,7 +60,7 @@ export function useCurrentMember() {
       return getCurrentMember(token);
     },
     enabled: !!token,
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 5 * 60 * 1000,
   });
 }
 
@@ -132,7 +132,10 @@ export function useUserActivity(userId: number) {
       return getUserActivity(userId, token);
     },
     enabled: !!token && !!userId,
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 }
 

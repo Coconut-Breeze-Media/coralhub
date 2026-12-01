@@ -1,4 +1,5 @@
 import type { ActivityLinkPreview } from '../types';
+import { decodeHtmlEntities } from './postContent';
 
 const cache = new Map<string, ActivityLinkPreview | null>();
 const pending = new Map<string, Promise<ActivityLinkPreview | null>>();
@@ -33,20 +34,25 @@ export function parseOpenGraph(html: string, pageUrl: string): ActivityLinkPrevi
     metaContent(slice, 'twitter:description') ||
     metaContent(slice, 'description');
   const image = resolveUrl(
-    metaContent(slice, 'og:image:secure_url') ||
-      metaContent(slice, 'og:image') ||
-      metaContent(slice, 'twitter:image') ||
-      metaContent(slice, 'twitter:image:src'),
+    decodeHtmlEntities(
+      decodeHtmlEntities(
+        metaContent(slice, 'og:image:secure_url') ||
+          metaContent(slice, 'og:image') ||
+          metaContent(slice, 'twitter:image') ||
+          metaContent(slice, 'twitter:image:src')
+      )
+    ),
     pageUrl
   );
   const siteName = metaContent(slice, 'og:site_name');
   if (!title && !description && !image) return null;
+  const decodeMeta = (value: string) => decodeHtmlEntities(decodeHtmlEntities(value));
   return {
     url: pageUrl,
-    title: title || undefined,
-    description: description || undefined,
+    title: title ? decodeMeta(title) : undefined,
+    description: description ? decodeMeta(description) : undefined,
     image: image || undefined,
-    site_name: siteName || undefined,
+    site_name: siteName ? decodeMeta(siteName) : undefined,
   };
 }
 

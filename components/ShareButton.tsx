@@ -1,9 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../lib/auth';
 import { useSharePost } from '../hooks/useActivity';
+import { useMyGroups } from '../hooks/useGroups';
 
 type ShareButtonProps = {
   activityId: number;
@@ -38,7 +39,15 @@ export default function ShareButton({
   const queryClient = useQueryClient();
   const sharePostMutation = useSharePost(token);
   const [modalVisible, setModalVisible] = useState(false);
+  const {
+    data: myGroups = [],
+    isLoading: areGroupsLoading,
+    isError: areGroupsError,
+    refetch: refetchGroups,
+  } = useMyGroups(token, undefined, modalVisible);
   const [comment, setComment] = useState('');
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const [destinationOpen, setDestinationOpen] = useState(false);
   const [isShareSubmitting, setIsShareSubmitting] = useState(false);
   const shareSubmitLockRef = useRef(false);
   const isShareInProgress = sharePostMutation.isPending || isShareSubmitting;
@@ -47,12 +56,19 @@ export default function ShareButton({
     if (isShareInProgress) return;
     setModalVisible(false);
     setComment('');
+    setSelectedGroupId(null);
+    setDestinationOpen(false);
   };
 
   const resetAndCloseModal = () => {
     setModalVisible(false);
     setComment('');
+    setSelectedGroupId(null);
+    setDestinationOpen(false);
   };
+
+  const selectedGroup = myGroups.find((group) => group.id === selectedGroupId);
+  const destinationLabel = selectedGroup?.name || 'My profile';
 
   const normalizedLink = useMemo(() => {
     const candidate = (previewLinkUrl || postUrl || '').trim();
@@ -94,6 +110,7 @@ export default function ShareButton({
         activityId,
         postUrl,
         content: comment.trim() ? comment.trim() : undefined,
+        groupId: selectedGroupId || undefined,
       });
       resetAndCloseModal();
       await Promise.all([
@@ -158,6 +175,7 @@ export default function ShareButton({
         onRequestClose={closeModal}
       >
         <View
+          accessibilityViewIsModal
           style={{
             flex: 1,
             backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -190,6 +208,8 @@ export default function ShareButton({
               <TouchableOpacity
                 onPress={closeModal}
                 disabled={isShareInProgress}
+                accessibilityRole="button"
+                accessibilityLabel="Close share dialog"
                 style={{
                   width: 32,
                   height: 32,
@@ -208,6 +228,172 @@ export default function ShareButton({
               contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16, gap: 12 }}
               keyboardShouldPersistTaps="handled"
             >
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: '#374151', marginBottom: 6 }}>
+                  Post in
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setDestinationOpen((open) => !open)}
+                  disabled={isShareInProgress || areGroupsLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Post in ${destinationLabel}`}
+                  accessibilityState={{
+                    expanded: destinationOpen,
+                    disabled: isShareInProgress || areGroupsLoading,
+                  }}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    borderWidth: 1,
+                    borderColor: '#d1d5db',
+                    borderRadius: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    opacity: areGroupsLoading ? 0.65 : 1,
+                  }}
+                >
+                  {areGroupsLoading ? (
+                    <ActivityIndicator size="small" color="#0077b6" />
+                  ) : selectedGroup?.avatar_urls?.thumb ? (
+                    <Image
+                      source={{ uri: selectedGroup.avatar_urls.thumb }}
+                      style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#e5e7eb' }}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 14,
+                        backgroundColor: selectedGroup ? '#0077b6' : '#e0f2fe',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {selectedGroup ? (
+                        <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                          {selectedGroup.name.charAt(0).toUpperCase()}
+                        </Text>
+                      ) : (
+                        <Ionicons name="person-circle-outline" size={20} color="#0077b6" />
+                      )}
+                    </View>
+                  )}
+                  <Text style={{ flex: 1, fontSize: 14, color: '#111827' }} numberOfLines={1}>
+                    {areGroupsLoading ? 'Loading groups…' : destinationLabel}
+                  </Text>
+                  <Ionicons
+                    name={destinationOpen ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color="#6b7280"
+                  />
+                </TouchableOpacity>
+
+                {destinationOpen && !areGroupsLoading ? (
+                  <View
+                    style={{
+                      marginTop: 6,
+                      maxHeight: 220,
+                      borderWidth: 1,
+                      borderColor: '#e5e7eb',
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                      {[
+                        { id: null as number | null, name: 'My profile', avatar: '' },
+                        ...myGroups.map((group) => ({
+                          id: group.id as number | null,
+                          name: group.name,
+                          avatar: group.avatar_urls?.thumb || '',
+                        })),
+                      ].map((destination) => {
+                        const selected = destination.id === selectedGroupId;
+                        return (
+                          <TouchableOpacity
+                            key={destination.id == null ? 'profile' : String(destination.id)}
+                            onPress={() => {
+                              setSelectedGroupId(destination.id);
+                              setDestinationOpen(false);
+                            }}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
+                            style={{
+                              minHeight: 44,
+                              paddingHorizontal: 12,
+                              paddingVertical: 8,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 10,
+                              backgroundColor: selected ? '#f0f8ff' : '#fff',
+                              borderBottomWidth: 1,
+                              borderBottomColor: '#f3f4f6',
+                            }}
+                          >
+                            {destination.avatar ? (
+                              <Image
+                                source={{ uri: destination.avatar }}
+                                style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#e5e7eb' }}
+                              />
+                            ) : (
+                              <View
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 14,
+                                  backgroundColor: destination.id == null ? '#e0f2fe' : '#0077b6',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                {destination.id == null ? (
+                                  <Ionicons name="person-circle-outline" size={20} color="#0077b6" />
+                                ) : (
+                                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>
+                                    {destination.name.charAt(0).toUpperCase()}
+                                  </Text>
+                                )}
+                              </View>
+                            )}
+                            <Text
+                              style={{
+                                flex: 1,
+                                fontSize: 14,
+                                lineHeight: 19,
+                                color: selected ? '#0077b6' : '#111827',
+                                fontWeight: selected ? '700' : '400',
+                              }}
+                              numberOfLines={2}
+                            >
+                              {destination.name}
+                            </Text>
+                            {selected ? <Ionicons name="checkmark" size={18} color="#0077b6" /> : null}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                ) : null}
+
+                {areGroupsError ? (
+                  <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={{ flex: 1, fontSize: 12, color: '#6b7280' }}>
+                      Groups could not be loaded. You can still share to your profile.
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => void refetchGroups()}
+                      accessibilityRole="button"
+                      accessibilityLabel="Retry loading groups"
+                      hitSlop={8}
+                    >
+                      <Text style={{ color: '#0077b6', fontSize: 12, fontWeight: '700' }}>Try again</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+
               <TextInput
                 value={comment}
                 onChangeText={setComment}

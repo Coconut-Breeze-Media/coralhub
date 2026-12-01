@@ -27,6 +27,7 @@ import { useMember } from '../hooks/useMembers';
 import { fetchOpenGraphPreview } from '../lib/linkPreview';
 import { useActivityById } from '../hooks/useActivity';
 import {
+  canonicalImageUrlKey,
   decodeHtmlEntities as decodeEntities,
   isEmojiImageTag,
   isEmojiImageUrl,
@@ -198,7 +199,12 @@ function extractImageUrls(content: string | { rendered: string; raw?: string } |
     const url = match[1];
     // WordPress converts emoji to inline <img class="wp-smiley|emoji"> markup;
     // it belongs in the text, never as a post image.
-    if (url && !isEmojiImageTag(match[0]) && !url.includes('Please-Upload-Avatar-Image')) {
+    if (
+      url &&
+      !isEmojiImageTag(match[0]) &&
+      !url.includes('Please-Upload-Avatar-Image') &&
+      !imageUrls.some((existing) => canonicalImageUrlKey(existing) === canonicalImageUrlKey(url))
+    ) {
       imageUrls.push(url);
     }
   }
@@ -211,7 +217,7 @@ function extractImageUrls(content: string | { rendered: string; raw?: string } |
       url &&
       imageExtensions.test(url) &&
       !isEmojiImageUrl(url) &&
-      !imageUrls.includes(url) &&
+      !imageUrls.some((existing) => canonicalImageUrlKey(existing) === canonicalImageUrlKey(url)) &&
       !url.includes('Please-Upload-Avatar-Image')
     ) {
       imageUrls.push(url);
@@ -224,9 +230,11 @@ function extractImageUrls(content: string | { rendered: string; raw?: string } |
 function activityImageUrls(item: BPActivity, previewImage?: string): string[] {
   const seen = new Set<string>();
   const urls: string[] = [];
+  const previewKey = canonicalImageUrlKey(previewImage);
   for (const url of [...extractImageUrls(item.content), ...(item.image_urls || [])]) {
-    if (!url || url === previewImage || seen.has(url)) continue;
-    seen.add(url);
+    const key = canonicalImageUrlKey(url);
+    if (!url || !key || key === previewKey || seen.has(key)) continue;
+    seen.add(key);
     urls.push(url);
   }
   return urls;
@@ -378,6 +386,9 @@ function LinkPreviewCard({
   preview: ActivityLinkPreview;
   onPress: (url: string) => void;
 }) {
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const showImage = !!preview.image && preview.image !== failedImage;
+
   return (
     <TouchableOpacity
       style={styles.linkPreviewCard}
@@ -386,8 +397,13 @@ function LinkPreviewCard({
       accessibilityRole="link"
       accessibilityLabel={preview.title ? `Open link: ${preview.title}` : `Open ${preview.url}`}
     >
-      {preview.image ? (
-        <Image source={{ uri: preview.image }} style={styles.linkPreviewImage} resizeMode="cover" />
+      {showImage ? (
+        <Image
+          source={{ uri: preview.image }}
+          style={styles.linkPreviewImage}
+          resizeMode="cover"
+          onError={() => setFailedImage(preview.image || null)}
+        />
       ) : null}
       <View style={styles.linkPreviewBody}>
         {preview.title ? (

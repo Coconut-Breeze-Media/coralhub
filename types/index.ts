@@ -274,17 +274,27 @@ export interface BPActivity {
   content: string | { rendered: string; raw?: string };
   date: string;
   date_gmt: string;
+  date_recorded?: string;
   user_avatar?: string | { full: string; thumb: string };
   user_name?: string;
   favorited?: boolean;
   favorite_count?: number;
   comment_count?: number;
+  /** Legacy/custom endpoint spelling retained for response normalization. */
+  comments_count?: number;
+  /** BuddyPress may include the threaded comment tree when requested. */
+  comments?: BPActivityComment[];
   /** Open Graph preview of the first link in the post (coral-social-api REST field). */
   link_preview?: ActivityLinkPreview | null;
   /** Photos attached by the website (Youzify and similar) that are not in the HTML. */
   image_urls?: string[];
   /** Original activity of a share, whichever field the share was stored in (coral-social-api REST field). */
   shared_activity_id?: number | null;
+}
+
+export interface BPActivityComment {
+  id?: number;
+  comments?: BPActivityComment[];
 }
 
 export interface ActivityLinkPreview {
