@@ -51,6 +51,13 @@ export class ApiError extends Error {
   }
 }
 
+export class PhotoPreparationError extends Error {
+  constructor() {
+    super('The selected photo could not be prepared.');
+    this.name = 'PhotoPreparationError';
+  }
+}
+
 // ---------- helpers ----------
 function stripHtml(raw: string): string {
   return raw?.replace?.(/<[^>]+>/g, '').trim?.() ?? '';
@@ -1527,6 +1534,48 @@ export async function uploadImage(
   } catch (error) {
     throw error;
   }
+}
+
+/** Create a photo activity through the authenticated Youzify bridge. */
+export async function createYouzifyPhotoPost(
+  token: string,
+  content: string,
+  imageUris: string[],
+  requestId: string
+): Promise<BPActivity> {
+  const body = new FormData();
+  body.append('content', content);
+  body.append('request_id', requestId);
+
+  try {
+    for (let index = 0; index < imageUris.length; index++) {
+      const uri = await ensureUploadableImageUri(await preparePostImage(imageUris[index]));
+      const extension = uri.split(/[?#]/)[0].split('.').pop()?.toLowerCase();
+      const mime = extension === 'png' ? 'image/png' : extension === 'gif' ? 'image/gif' : 'image/jpeg';
+      const suffix = mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : 'jpg';
+      const name = `post-image-${index + 1}.${suffix}`;
+      if (Platform.OS === 'web') {
+        const response = await fetch(uri);
+        if (!response.ok) throw new Error('Could not read the selected image');
+        body.append('images[]', await response.blob(), name);
+      } else {
+        // React Native FormData supports local URI file objects.
+        body.append('images[]', { uri, name, type: mime } as unknown as Blob);
+      }
+    }
+  } catch {
+    throw new PhotoPreparationError();
+  }
+
+  const response = await fetchWithTimeout(`${API}/coral/v1/cbm-youzify/posts`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body,
+  }, 120000);
+  await assertOk(response);
+  const activity = firstActivity(await response.json());
+  if (!activity?.id) throw new Error('The post response could not be confirmed');
+  return activity;
 }
 
 /**

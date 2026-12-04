@@ -5,6 +5,7 @@ import {
   getActivityFeed,
   getActivityById,
   createPost,
+  createYouzifyPhotoPost,
   createGroupPost,
   updatePost,
   likePost,
@@ -200,8 +201,12 @@ export function useCreatePost(token: string | null) {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: async (payload: CreateActivityPayload) => {
+    mutationFn: async (payload: CreateActivityPayload & { imageUris?: string[]; requestId?: string }) => {
       if (!token) throw new Error('No authentication token');
+      if (payload.imageUris?.length) {
+        if (!payload.requestId) throw new Error('Missing request ID');
+        return createYouzifyPhotoPost(token, encodeEmojiEntities(payload.content), payload.imageUris, payload.requestId);
+      }
       return createPost(token, { ...payload, content: encodeEmojiEntities(payload.content) });
     },
     onSuccess: (activity) => {

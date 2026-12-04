@@ -25,7 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../lib/auth';
-import { uploadImage } from '../../lib/api';
+import { ApiError, PhotoPreparationError } from '../../lib/api';
 import {
   createImageAttachment,
   formatFileSize,
@@ -87,6 +87,9 @@ function CommunityScreen() {
   const listRef = useRef<FlatList<BPActivity>>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [selectedImages, setSelectedImages] = useState<SelectedImageAttachment[]>([]);
+  const [isSubmittingPost, setIsSubmittingPost] = useState(false);
+  const postSubmissionRef = useRef(false);
+  const photoRequestRef = useRef<{ fingerprint: string; id: string } | null>(null);
   const [postLink, setPostLink] = useState('');
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
   const [editingPost, setEditingPost] = useState<BPActivity | null>(null);
@@ -94,6 +97,7 @@ function CommunityScreen() {
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
   const [deletingPost, setDeletingPost] = useState<BPActivity | null>(null);
   const hasPostDraft = postContent.length > 0 || selectedImages.length > 0 || postLink.length > 0;
+  const isComposerLocked = isSubmittingPost;
   
   // Get current user data
   const { data: currentUser } = useMe();
@@ -272,11 +276,15 @@ function CommunityScreen() {
   }, []);
   
   const handleCreatePost = async () => {
+    if (postSubmissionRef.current) return;
     if (!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) {
       Alert.alert('Error', 'Please add some content, images, or a link to your post');
       return;
     }
     
+    postSubmissionRef.current = true;
+    setIsSubmittingPost(true);
+    Keyboard.dismiss();
     try {
       const normalizedLink = postLink.trim() ? normalizeExternalUrl(postLink) : null;
       if (postLink.trim() && !normalizedLink) {
@@ -293,36 +301,22 @@ function CommunityScreen() {
         fullContent += `\n\n${postLinkMarkup(normalizedLink)}`;
       }
       
-      // Upload images to WordPress first and get public URLs
-      if (selectedImages.length > 0) {
-        
-        const uploadedUrls: string[] = [];
-        
-        for (let i = 0; i < selectedImages.length; i++) {
-          const imageUri = selectedImages[i].uri;
-          const fileName = `post-image-${Date.now()}-${i}.jpg`;
-          
-          try {
-            const result = await uploadImage(token!, imageUri, fileName);
-            uploadedUrls.push(result.source_url);
-          } catch (error) {
-            const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
-            throw new Error(`Failed to upload image ${i + 1}${detail}`);
-          }
+      const imageUris = selectedImages.map((image) => image.uri);
+      let requestId: string | undefined;
+      if (imageUris.length) {
+        const fingerprint = JSON.stringify([fullContent, imageUris]);
+        if (photoRequestRef.current?.fingerprint !== fingerprint) {
+          photoRequestRef.current = {
+            fingerprint,
+            id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
+          };
         }
-        
-        // Add uploaded images to content as HTML
-        if (uploadedUrls.length > 0) {
-          fullContent += '\n<div class="post-attachments">';
-          uploadedUrls.forEach(url => {
-            fullContent += `\n<img src="${url}" alt="Post image" />`;
-          });
-          fullContent += '\n</div>';
-        }
+        requestId = photoRequestRef.current.id;
       }
-      
+
       await createPostMutation.mutateAsync({
         content: fullContent,
+        ...(imageUris.length ? { imageUris, requestId } : {}),
       });
 
       // Reset the composer and take the user to the News Feed, where
@@ -330,6 +324,7 @@ function CommunityScreen() {
       setPostContent('');
       setSelectedImages([]);
       setPostLink('');
+      photoRequestRef.current = null;
       Keyboard.dismiss();
       setFeedFilter('all');
       setActiveTab('feed');
@@ -337,11 +332,26 @@ function CommunityScreen() {
         listRef.current?.scrollToOffset({ offset: 0, animated: false });
       });
     } catch (error) {
-      Alert.alert('Error', error instanceof Error ? error.message : 'Failed to create post');
+      if (selectedImages.length > 0) {
+        const definitiveFailure = error instanceof PhotoPreparationError
+          || (error instanceof ApiError && [400, 401, 403, 404].includes(error.status));
+        const message = definitiveFailure
+          ? error instanceof ApiError && (error.status === 401 || error.status === 403)
+            ? 'Unable to post this photo with your current account.'
+            : 'The photo could not be posted. Please check your photo and try again.'
+          : 'Your post may have been published. Check the News Feed before trying again.';
+        Alert.alert('Unable to post photo', message);
+      } else {
+        Alert.alert('Error', error instanceof Error ? error.message : 'Failed to create post');
+      }
+    } finally {
+      postSubmissionRef.current = false;
+      setIsSubmittingPost(false);
     }
   };
   
   const handlePickImage = async () => {
+    if (postSubmissionRef.current) return;
     try {
       // Request permission
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -364,7 +374,9 @@ function CommunityScreen() {
             createImageAttachment(asset, selectedImages.length + index)
           )
         );
-        setSelectedImages((currentImages) => [...currentImages, ...newImages]);
+        if (!postSubmissionRef.current) {
+          setSelectedImages((currentImages) => [...currentImages, ...newImages]);
+        }
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to select images');
@@ -372,16 +384,19 @@ function CommunityScreen() {
   };
   
   const handleRemoveImage = (index: number) => {
+    if (postSubmissionRef.current) return;
     setSelectedImages(selectedImages.filter((_, i) => i !== index));
   };
 
   const handleClearPost = () => {
+    if (postSubmissionRef.current) return;
     setPostContent('');
     setSelectedImages([]);
     setPostLink('');
+    photoRequestRef.current = null;
     Keyboard.dismiss();
   };
-  
+
   const handleAttachFile = () => {
     handlePickImage();
   };
@@ -606,10 +621,10 @@ function CommunityScreen() {
         <View style={styles.createPostContainer}>
           <View style={styles.createPostHeader}>
             <ComposerAvatar size={40} />
-            <View style={styles.createPostInputWrapper}>
+            <View style={styles.createPostInputWrapper} pointerEvents={isComposerLocked ? 'none' : 'auto'}>
               <MentionInput
                 value={postContent}
-                onChangeText={setPostContent}
+                onChangeText={(value) => { if (!postSubmissionRef.current) setPostContent(value); }}
                 token={token}
                 placeholder="What's on your mind?"
                 placeholderTextColor="#999"
@@ -636,8 +651,10 @@ function CommunityScreen() {
                     <TouchableOpacity
                       style={styles.removeImageButton}
                       onPress={() => handleRemoveImage(index)}
+                      disabled={isComposerLocked}
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${image.fileName}`}
+                      accessibilityState={{ disabled: isComposerLocked }}
                       hitSlop={8}
                     >
                       <Ionicons name="close" size={16} color="#fff" />
@@ -663,11 +680,12 @@ function CommunityScreen() {
               placeholderTextColor="#999"
               value={postLink}
               onChangeText={setPostLink}
+              editable={!isComposerLocked}
               autoCapitalize="none"
               keyboardType="url"
             />
             {postLink.length > 0 && (
-              <TouchableOpacity onPress={() => setPostLink('')}>
+              <TouchableOpacity onPress={() => setPostLink('')} disabled={isComposerLocked}>
                 <Text style={styles.clearLinkButton}>✕</Text>
               </TouchableOpacity>
             )}
@@ -679,6 +697,10 @@ function CommunityScreen() {
               <TouchableOpacity
                 style={styles.toolbarButton}
                 onPress={handleAttachFile}
+                disabled={isComposerLocked}
+                accessibilityRole="button"
+                accessibilityLabel="Attach images"
+                accessibilityState={{ disabled: isComposerLocked }}
               >
                 <Text style={styles.toolbarIcon}>📎</Text>
                 <Text style={styles.toolbarLabel}>Attach</Text>
@@ -690,9 +712,9 @@ function CommunityScreen() {
                 <TouchableOpacity
                   style={styles.clearPostButton}
                   onPress={handleClearPost}
-                  disabled={createPostMutation.isPending}
+                  disabled={isSubmittingPost}
                   accessibilityRole="button"
-                  accessibilityLabel="Clear post draft"
+                  accessibilityLabel="Clear post"
                 >
                   <Text style={styles.clearPostButtonText}>Clear</Text>
                 </TouchableOpacity>
@@ -701,12 +723,15 @@ function CommunityScreen() {
               <TouchableOpacity
                 style={[
                   styles.publishButton,
-                  (!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) || createPostMutation.isPending ? styles.publishButtonDisabled : {},
+                  (!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) || isComposerLocked ? styles.publishButtonDisabled : {},
                 ]}
                 onPress={handleCreatePost}
-                disabled={(!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) || createPostMutation.isPending}
+                disabled={(!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) || isComposerLocked}
+                accessibilityRole="button"
+                accessibilityLabel={isSubmittingPost ? 'Posting' : 'Post'}
+                accessibilityState={{ disabled: (!postContent.trim() && selectedImages.length === 0 && !postLink.trim()) || isComposerLocked, busy: isSubmittingPost }}
               >
-                {createPostMutation.isPending ? (
+                {isSubmittingPost ? (
                   <ActivityIndicator color="#fff" size="small" />
                 ) : (
                   <Text style={styles.publishButtonText}>Post</Text>
@@ -714,6 +739,7 @@ function CommunityScreen() {
               </TouchableOpacity>
             </View>
           </View>
+
           
           {postContent.length > 0 && (
             <Text style={styles.characterCount}>
