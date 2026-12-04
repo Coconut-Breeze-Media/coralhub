@@ -31,6 +31,12 @@ class Coral_Users_Endpoint {
     private $namespace = 'coral/v1';
     
     public function register_routes() {
+        register_rest_route($this->namespace, '/members', array(
+            'methods'             => WP_REST_Server::READABLE,
+            'callback'            => array($this, 'get_member_directory'),
+            'permission_callback' => array($this, 'check_permission'),
+        ));
+
         // Perfil de usuario
         register_rest_route($this->namespace, '/users/(?P<id>\d+)/profile', array(
             array(
@@ -126,6 +132,44 @@ class Coral_Users_Endpoint {
     
     public function check_permission($request) {
         return is_user_logged_in();
+    }
+
+    /** Filter eligible members before BuddyPress applies search and pagination. */
+    public function get_member_directory($request) {
+        global $wpdb;
+        if (!function_exists('pmpro_hasMembershipLevel') || empty($wpdb->pmpro_memberships_users)) {
+            return new WP_Error('coral_membership_unavailable', 'The member directory is temporarily unavailable.', array('status' => 503));
+        }
+
+        $table = $wpdb->pmpro_memberships_users;
+        $ids = $wpdb->get_col("SELECT DISTINCT user_id FROM {$table} WHERE status = 'active'");
+        if ($wpdb->last_error) {
+            return new WP_Error('coral_membership_unavailable', 'The member directory is temporarily unavailable.', array('status' => 503));
+        }
+
+        $excluded = wp_parse_id_list($request->get_param('exclude'));
+        $excluded[] = get_current_user_id();
+        $eligible = array();
+        foreach ($ids as $id) {
+            $id = (int) $id;
+            if (in_array($id, $excluded, true)) continue;
+            $user = get_userdata($id);
+            if (!$user || !pmpro_hasMembershipLevel(null, $id)) continue;
+            $roles = (array) $user->roles;
+            if (count($roles) === 1 && in_array('subscriber', $roles, true)) continue;
+            $eligible[] = $id;
+        }
+        if (!$eligible) return rest_ensure_response(array());
+
+        $members = new WP_REST_Request('GET', '/buddypress/v1/members');
+        $members->set_param('include', $eligible);
+        $members->set_param('page', max(1, absint($request->get_param('page'))));
+        $members->set_param('per_page', min(100, max(1, absint($request->get_param('per_page')) ?: 20)));
+        $members->set_param('type', 'active');
+        $members->set_param('populate_extras', true);
+        $search = sanitize_text_field($request->get_param('search'));
+        if ($search !== '') $members->set_param('search', $search);
+        return rest_do_request($members);
     }
     
     public function check_avatar_permission($request) {

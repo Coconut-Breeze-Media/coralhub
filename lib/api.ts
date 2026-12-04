@@ -668,6 +668,20 @@ export async function getMembers(
   return authedFetch<BPMember[]>(`/buddypress/v1/members?${params}`, token);
 }
 
+/** Load the membership-filtered Connect directory. */
+export async function getConnectMembers(
+  token: string,
+  options?: { search?: string; page?: number; perPage?: number; exclude?: number[] }
+): Promise<BPMember[]> {
+  const params = new URLSearchParams();
+  if (options?.search) params.set('search', options.search);
+  const exclude = (options?.exclude ?? []).filter((id) => Number.isFinite(id) && id > 0);
+  if (exclude.length > 0) params.set('exclude', exclude.join(','));
+  params.set('page', String(options?.page ?? 1));
+  params.set('per_page', String(options?.perPage ?? 20));
+  return authedFetch<BPMember[]>(`/coral/v1/members?${params}`, token);
+}
+
 /**
  * Load many members in one request per 100 ids (`members?include=`).
  * Used to seed the per-member cache without an N+1 fan-out on the feed.

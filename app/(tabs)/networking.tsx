@@ -59,10 +59,11 @@ function ConnectTab() {
   const [pendingIds, setPendingIds] = useState<Set<number>>(new Set());
 
   // The directory never lists the current user (connecting to yourself errors).
-  const { data: directory, isLoading } = useMembersList(token, {
+  const { data: directory, isLoading, isError, refetch } = useMembersList(token, {
     search: searchQuery,
     perPage: 100,
     exclude: userId ? [userId] : [],
+    connectDirectory: true,
   });
   const members = (directory || []).filter((member) => Number(member.id) !== Number(userId));
   const sendFriendMutation = useSendFriendRequest();
@@ -160,6 +161,13 @@ function ConnectTab() {
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#0066cc" />
           <Text style={styles.loadingText}>Loading members...</Text>
+        </View>
+      ) : isError && !directory ? (
+        <View style={styles.centerContainer}>
+          <Text style={styles.errorText}>Unable to load members</Text>
+          <TouchableOpacity style={styles.retryButton} onPress={() => void refetch()} accessibilityRole="button">
+            <Text style={styles.retryButtonText}>Try again</Text>
+          </TouchableOpacity>
         </View>
       ) : (
         <FlatList

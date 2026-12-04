@@ -1,7 +1,7 @@
 // hooks/useMembers.ts
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'react-native';
-import { getMemberById, getMembers, getMembersByIds } from '../lib/api';
+import { getConnectMembers, getMemberById, getMembers, getMembersByIds } from '../lib/api';
 import type { BPFriendship, BPMember } from '../types';
 
 /**
@@ -30,13 +30,14 @@ export function useMember(token: string | null, userId: number | null | undefine
  */
 export function useMembersList(
   token: string | null,
-  options?: { search?: string; page?: number; perPage?: number; exclude?: number[] }
+  options?: { search?: string; page?: number; perPage?: number; exclude?: number[]; connectDirectory?: boolean }
 ) {
   const excludeKey = [...(options?.exclude ?? [])].sort((a, b) => a - b).join(',');
   return useQuery({
     queryKey: [
       'members',
       'list',
+      options?.connectDirectory ? 'connect' : 'all',
       options?.search ?? '',
       options?.page ?? 1,
       options?.perPage ?? 20,
@@ -44,7 +45,7 @@ export function useMembersList(
     ] as const,
     queryFn: () => {
       if (!token) throw new Error('No authentication token');
-      return getMembers(token, options);
+      return options?.connectDirectory ? getConnectMembers(token, options) : getMembers(token, options);
     },
     enabled: !!token,
     staleTime: 2 * 60 * 1000,
