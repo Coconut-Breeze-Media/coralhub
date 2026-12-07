@@ -1543,9 +1543,31 @@ export async function createYouzifyPhotoPost(
   imageUris: string[],
   requestId: string
 ): Promise<BPActivity> {
+  return createYouzifyPhotoActivity(token, content, imageUris, requestId);
+}
+
+/** Create a Youzify photo activity in a group. */
+export async function createYouzifyGroupPhotoPost(
+  token: string,
+  groupId: number,
+  content: string,
+  imageUris: string[],
+  requestId: string
+): Promise<BPActivity> {
+  return createYouzifyPhotoActivity(token, content, imageUris, requestId, groupId);
+}
+
+async function createYouzifyPhotoActivity(
+  token: string,
+  content: string,
+  imageUris: string[],
+  requestId: string,
+  groupId?: number
+): Promise<BPActivity> {
   const body = new FormData();
   body.append('content', content);
   body.append('request_id', requestId);
+  if (groupId !== undefined) body.append('group_id', String(groupId));
 
   try {
     for (let index = 0; index < imageUris.length; index++) {
@@ -1567,7 +1589,8 @@ export async function createYouzifyPhotoPost(
     throw new PhotoPreparationError();
   }
 
-  const response = await fetchWithTimeout(`${API}/coral/v1/cbm-youzify/posts`, {
+  const endpoint = groupId === undefined ? 'posts' : 'group-posts';
+  const response = await fetchWithTimeout(`${API}/coral/v1/cbm-youzify/${endpoint}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body,
@@ -2108,10 +2131,10 @@ export async function getGroupActivity(
   // Without this, the group's "recent activity" (page joins, promotions, etc.)
   // fills the first page(s) and can push actual posts off the results
   // entirely for active groups. Only ask the server for real, postable
-  // activity types — both known types real user posts can have (BuddyPress
+  // activity types, including Youzify photo posts (BuddyPress
   // saves group posts made via this REST API as "activity_status" instead of
   // "activity_update", regardless of what the client requests).
-  ['activity_update', 'activity_status', 'activity_comment'].forEach((type) => {
+  ['activity_update', 'activity_status', 'activity_photo', 'activity_comment'].forEach((type) => {
     queryParams.append('type[]', type);
   });
 

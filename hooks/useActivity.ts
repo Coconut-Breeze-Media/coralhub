@@ -6,6 +6,7 @@ import {
   getActivityById,
   createPost,
   createYouzifyPhotoPost,
+  createYouzifyGroupPhotoPost,
   createGroupPost,
   updatePost,
   likePost,
@@ -715,8 +716,12 @@ export function useCreateGroupPost(token: string | null) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ groupId, content }: { groupId: number; content: string }) => {
+    mutationFn: async ({ groupId, content, imageUris, requestId }: { groupId: number; content: string; imageUris?: string[]; requestId?: string }) => {
       if (!token) throw new Error('No authentication token');
+      if (imageUris?.length) {
+        if (!requestId) throw new Error('Missing request ID');
+        return createYouzifyGroupPhotoPost(token, groupId, encodeEmojiEntities(content), imageUris, requestId);
+      }
       return createGroupPost(groupId, encodeEmojiEntities(content), token);
     },
     onSuccess: (activity, { groupId }) => {

@@ -7,7 +7,7 @@
 import { View, Text, ScrollView, ActivityIndicator, RefreshControl, Image, TouchableOpacity, TextInput, Alert, Modal, KeyboardAvoidingView, Platform, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../lib/auth';
-import { uploadImage } from '../../lib/api';
+import { ApiError, PhotoPreparationError } from '../../lib/api';
 import {
   createImageAttachment,
   formatFileSize,
@@ -117,6 +117,8 @@ export default function GroupDetailScreen() {
   const [activeTab, setActiveTab] = useState<TabType>('home');
   const [newPostContent, setNewPostContent] = useState('');
   const [isPostingActivity, setIsPostingActivity] = useState(false);
+  const postSubmissionRef = useRef(false);
+  const photoRequestRef = useRef<{ fingerprint: string; id: string } | null>(null);
   const [selectedImages, setSelectedImages] = useState<SelectedImageAttachment[]>([]);
   const [postLink, setPostLink] = useState('');
   const [showLeaveModal, setShowLeaveModal] = useState(false);
@@ -181,6 +183,7 @@ export default function GroupDetailScreen() {
 
   // Handle image picker
   const handlePickImage = async () => {
+    if (postSubmissionRef.current) return;
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       
@@ -210,6 +213,7 @@ export default function GroupDetailScreen() {
   };
 
   const handleCreatePost = async () => {
+    if (postSubmissionRef.current) return;
     if (!newPostContent.trim() && selectedImages.length === 0 && !postLink.trim()) {
       Alert.alert('Error', 'Please enter some content, add an image, or add a link');
       return;
@@ -220,6 +224,7 @@ export default function GroupDetailScreen() {
       return;
     }
 
+    postSubmissionRef.current = true;
     try {
       setIsPostingActivity(true);
       
@@ -237,37 +242,23 @@ export default function GroupDetailScreen() {
         fullContent += `\n\n${postLinkMarkup(normalizedLink)}`;
       }
       
-      // Upload images to WordPress first and get public URLs
-      if (selectedImages.length > 0) {
-        
-        const uploadedUrls: string[] = [];
-        
-        for (let i = 0; i < selectedImages.length; i++) {
-          const imageUri = selectedImages[i].uri;
-          const fileName = `group-post-image-${Date.now()}-${i}.jpg`;
-          
-          try {
-            const result = await uploadImage(token!, imageUri, fileName);
-            uploadedUrls.push(result.source_url);
-          } catch (error) {
-            const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
-            throw new Error(`Failed to upload image ${i + 1}${detail}`);
-          }
+      const imageUris = selectedImages.map((image) => image.uri);
+      let requestId: string | undefined;
+      if (imageUris.length) {
+        const fingerprint = JSON.stringify([groupId, fullContent, imageUris]);
+        if (photoRequestRef.current?.fingerprint !== fingerprint) {
+          photoRequestRef.current = {
+            fingerprint,
+            id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
+          };
         }
-        
-        // Add uploaded images to content as HTML
-        if (uploadedUrls.length > 0) {
-          fullContent += '\n<div class="post-attachments">';
-          uploadedUrls.forEach(url => {
-            fullContent += `\n<img src="${url}" alt="Post image" />`;
-          });
-          fullContent += '\n</div>';
-        }
+        requestId = photoRequestRef.current.id;
       }
       
       await createGroupPostMutation.mutateAsync({
         groupId,
         content: fullContent,
+        ...(imageUris.length ? { imageUris, requestId } : {}),
       });
       
       // Reset the composer and show this group's feed — useCreateGroupPost
@@ -275,6 +266,7 @@ export default function GroupDetailScreen() {
       setNewPostContent('');
       setSelectedImages([]);
       setPostLink('');
+      photoRequestRef.current = null;
       Keyboard.dismiss();
       setActiveTab('home');
       requestAnimationFrame(() => {
@@ -283,9 +275,21 @@ export default function GroupDetailScreen() {
           animated: true,
         });
       });
-    } catch (error: any) {
-      Alert.alert('Error', error.message || 'Failed to create post');
+    } catch (error) {
+      if (selectedImages.length > 0) {
+        const definitiveFailure = error instanceof PhotoPreparationError
+          || (error instanceof ApiError && [400, 401, 403, 404].includes(error.status));
+        const message = definitiveFailure
+          ? error instanceof ApiError && (error.status === 401 || error.status === 403)
+            ? 'Unable to post this photo with your current account.'
+            : 'The photo could not be posted. Please check your photo and try again.'
+          : 'Your post may have been published. Check the group feed before trying again.';
+        Alert.alert('Unable to post photo', message);
+      } else {
+        Alert.alert('Error', error instanceof Error ? error.message : 'Failed to create post');
+      }
     } finally {
+      postSubmissionRef.current = false;
       setIsPostingActivity(false);
     }
   };
@@ -294,6 +298,7 @@ export default function GroupDetailScreen() {
     setNewPostContent('');
     setSelectedImages([]);
     setPostLink('');
+    photoRequestRef.current = null;
     Keyboard.dismiss();
   };
 
@@ -1144,6 +1149,7 @@ export default function GroupDetailScreen() {
                           />
                           <TouchableOpacity
                             onPress={() => setSelectedImages(prev => prev.filter((_, i) => i !== index))}
+                            disabled={isPostingActivity}
                             accessibilityRole="button"
                             accessibilityLabel={`Remove ${image.fileName}`}
                             hitSlop={8}
@@ -1203,7 +1209,7 @@ export default function GroupDetailScreen() {
                       autoCapitalize="none"
                     />
                     {postLink.length > 0 && (
-                      <TouchableOpacity onPress={() => setPostLink('')}>
+                      <TouchableOpacity onPress={() => setPostLink('')} disabled={isPostingActivity}>
                         <Text style={{ fontSize: 16, color: '#8e8e8e', padding: 4 }}>✕</Text>
                       </TouchableOpacity>
                     )}
