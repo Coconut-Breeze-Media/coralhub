@@ -29,6 +29,7 @@ import { ApiError, PhotoPreparationError } from '../../lib/api';
 import {
   createImageAttachment,
   formatFileSize,
+  MAX_POST_IMAGES,
   type SelectedImageAttachment,
 } from '../../lib/imageAttachment';
 import {
@@ -352,6 +353,11 @@ function CommunityScreen() {
   
   const handlePickImage = async () => {
     if (postSubmissionRef.current) return;
+    const remaining = MAX_POST_IMAGES - selectedImages.length;
+    if (remaining <= 0) {
+      Alert.alert('Photo limit', `You can attach up to ${MAX_POST_IMAGES} photos per post.`);
+      return;
+    }
     try {
       // Request permission
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -362,20 +368,24 @@ function CommunityScreen() {
       
       // Launch image picker
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsMultipleSelection: true,
+        selectionLimit: remaining,
         quality: 0.8,
         base64: false,
       });
       
       if (!result.canceled && result.assets) {
+        if (result.assets.length > remaining) {
+          Alert.alert('Photo limit', `You can attach up to ${MAX_POST_IMAGES} photos per post.`);
+        }
         const newImages = await Promise.all(
-          result.assets.map((asset, index) =>
+          result.assets.slice(0, remaining).map((asset, index) =>
             createImageAttachment(asset, selectedImages.length + index)
           )
         );
         if (!postSubmissionRef.current) {
-          setSelectedImages((currentImages) => [...currentImages, ...newImages]);
+          setSelectedImages((currentImages) => [...currentImages, ...newImages].slice(0, MAX_POST_IMAGES));
         }
       }
     } catch (error) {
@@ -699,11 +709,11 @@ function CommunityScreen() {
                 onPress={handleAttachFile}
                 disabled={isComposerLocked}
                 accessibilityRole="button"
-                accessibilityLabel="Attach images"
+                accessibilityLabel={`Attach photos, ${selectedImages.length} of ${MAX_POST_IMAGES} selected`}
                 accessibilityState={{ disabled: isComposerLocked }}
               >
                 <Text style={styles.toolbarIcon}>📎</Text>
-                <Text style={styles.toolbarLabel}>Attach</Text>
+                <Text style={styles.toolbarLabel}>Attach ({selectedImages.length}/{MAX_POST_IMAGES})</Text>
               </TouchableOpacity>
             </View>
             

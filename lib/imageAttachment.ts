@@ -4,6 +4,8 @@ export type SelectedImageAttachment = {
   fileSize: number | null;
 };
 
+export const MAX_POST_IMAGES = 3;
+
 type PickedImageAsset = {
   uri: string;
   fileName?: string | null;

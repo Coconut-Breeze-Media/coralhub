@@ -11,6 +11,7 @@ import { ApiError, PhotoPreparationError } from '../../lib/api';
 import {
   createImageAttachment,
   formatFileSize,
+  MAX_POST_IMAGES,
   type SelectedImageAttachment,
 } from '../../lib/imageAttachment';
 import { htmlToPlainText, normalizeBareUrlsInText, normalizeExternalUrl, postLinkMarkup } from '../../lib/postContent';
@@ -184,6 +185,11 @@ export default function GroupDetailScreen() {
   // Handle image picker
   const handlePickImage = async () => {
     if (postSubmissionRef.current) return;
+    const remaining = MAX_POST_IMAGES - selectedImages.length;
+    if (remaining <= 0) {
+      Alert.alert('Photo limit', `You can attach up to ${MAX_POST_IMAGES} photos per post.`);
+      return;
+    }
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       
@@ -196,16 +202,21 @@ export default function GroupDetailScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         quality: 0.8,
-        selectionLimit: 5,
+        selectionLimit: remaining,
       });
 
       if (!result.canceled && result.assets) {
+        if (result.assets.length > remaining) {
+          Alert.alert('Photo limit', `You can attach up to ${MAX_POST_IMAGES} photos per post.`);
+        }
         const newImages = await Promise.all(
-          result.assets.map((asset, index) =>
+          result.assets.slice(0, remaining).map((asset, index) =>
             createImageAttachment(asset, selectedImages.length + index)
           )
         );
-        setSelectedImages(prev => [...prev, ...newImages].slice(0, 5)); // Max 5 images
+        if (!postSubmissionRef.current) {
+          setSelectedImages(prev => [...prev, ...newImages].slice(0, MAX_POST_IMAGES));
+        }
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to pick image');
@@ -1230,11 +1241,14 @@ export default function GroupDetailScreen() {
                     <TouchableOpacity
                       onPress={handlePickImage}
                       disabled={isPostingActivity}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Attach photos, ${selectedImages.length} of ${MAX_POST_IMAGES} selected`}
+                      accessibilityState={{ disabled: isPostingActivity }}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
                     >
                       <Text style={{ fontSize: 20 }}>📎</Text>
                       <Text style={{ fontSize: 13, color: '#737373', fontWeight: '500' }}>
-                        Attach
+                        Attach ({selectedImages.length}/{MAX_POST_IMAGES})
                       </Text>
                     </TouchableOpacity>
 
