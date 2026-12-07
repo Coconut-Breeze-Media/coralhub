@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseOpenGraph } from '../lib/linkPreview.ts';
-import { canonicalImageUrlKey } from '../lib/postContent.ts';
+import { activityPhotoUrls, canonicalImageUrlKey } from '../lib/postContent.ts';
 
 const html = `
 <html><head>
@@ -41,5 +41,12 @@ assert.equal(
   canonicalImageUrlKey('https://cdn.example.com/reef.jpg?width=1200&amp;height=630'),
   canonicalImageUrlKey('https://cdn.example.com/reef.jpg?width=600')
 );
+
+const previews = ['https://example.com/reef-300x300.jpg', 'https://example.com/fish-300x300.jpg'];
+const attachments = ['https://example.com/reef.jpg', 'https://example.com/fish.jpg'];
+assert.deepEqual(activityPhotoUrls('activity_photo', previews, attachments), attachments);
+assert.deepEqual(activityPhotoUrls('activity_photo', previews, []), previews);
+assert.deepEqual(activityPhotoUrls('activity_update', previews, attachments), [...previews, ...attachments]);
+assert.deepEqual(activityPhotoUrls('activity_photo', previews, [attachments[0], attachments[0]]), [attachments[0]]);
 
 console.log('ok - open graph parser');

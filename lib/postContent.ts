@@ -211,3 +211,23 @@ export function canonicalImageUrlKey(value: string | null | undefined): string {
     return absolute.trim().toLowerCase();
   }
 }
+
+/** Prefer Youzify's attachment list when its photo activity also renders HTML previews. */
+export function activityPhotoUrls(
+  type: string | undefined,
+  htmlImages: string[],
+  attachmentImages: string[],
+  previewImage?: string,
+): string[] {
+  const images = type === 'activity_photo' && attachmentImages.length > 0
+    ? attachmentImages
+    : [...htmlImages, ...attachmentImages];
+  const previewKey = canonicalImageUrlKey(previewImage);
+  const seen = new Set<string>();
+  return images.filter((url) => {
+    const key = canonicalImageUrlKey(url);
+    if (!url || !key || key === previewKey || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

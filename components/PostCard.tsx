@@ -7,7 +7,7 @@
 // and a differently-styled "ActivityCard" in app/group-detail.tsx), which is
 // why Like/Comment/Share looked and behaved differently between the two —
 // this is now the one place that look/behavior is defined.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -18,7 +18,8 @@ import {
   Linking,
   StyleSheet,
   Platform,
-  Dimensions,
+  FlatList,
+  useWindowDimensions,
 } from 'react-native';
 import { router } from 'expo-router';
 import CommentsModal from './CommentsModal';
@@ -28,6 +29,7 @@ import { fetchOpenGraphPreview } from '../lib/linkPreview';
 import { useActivityById } from '../hooks/useActivity';
 import {
   canonicalImageUrlKey,
+  activityPhotoUrls,
   decodeHtmlEntities as decodeEntities,
   isEmojiImageTag,
   isEmojiImageUrl,
@@ -228,16 +230,7 @@ function extractImageUrls(content: string | { rendered: string; raw?: string } |
 }
 
 function activityImageUrls(item: BPActivity, previewImage?: string): string[] {
-  const seen = new Set<string>();
-  const urls: string[] = [];
-  const previewKey = canonicalImageUrlKey(previewImage);
-  for (const url of [...extractImageUrls(item.content), ...(item.image_urls || [])]) {
-    const key = canonicalImageUrlKey(url);
-    if (!url || !key || key === previewKey || seen.has(key)) continue;
-    seen.add(key);
-    urls.push(url);
-  }
-  return urls;
+  return activityPhotoUrls(item.type, extractImageUrls(item.content), item.image_urls || [], previewImage);
 }
 
 // Extracts all tappable links: from <a href> tags AND plain-text URLs in the content
@@ -550,6 +543,18 @@ function PostCard({
   // State for image viewer modal
   const [imageModalVisible, setImageModalVisible] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const imageListRef = useRef<FlatList<string>>(null);
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const currentImageIndexRef = useRef(selectedImageIndex);
+  currentImageIndexRef.current = selectedImageIndex;
+
+  useEffect(() => {
+    if (!imageModalVisible) return;
+    const frame = requestAnimationFrame(() => {
+      imageListRef.current?.scrollToOffset({ offset: currentImageIndexRef.current * screenWidth, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [imageModalVisible, screenWidth]);
 
   // State for comments modal
   const [commentModalVisible, setCommentModalVisible] = useState(initialCommentsOpen);
@@ -571,12 +576,14 @@ function PostCard({
 
   const handleNextImage = () => {
     if (selectedImageIndex < imageUrls.length - 1) {
+      imageListRef.current?.scrollToIndex({ index: selectedImageIndex + 1 });
       setSelectedImageIndex(selectedImageIndex + 1);
     }
   };
 
   const handlePreviousImage = () => {
     if (selectedImageIndex > 0) {
+      imageListRef.current?.scrollToIndex({ index: selectedImageIndex - 1 });
       setSelectedImageIndex(selectedImageIndex - 1);
     }
   };
@@ -663,19 +670,33 @@ function PostCard({
       {/* Post Images */}
       {imageUrls.length > 0 && (
         <View style={styles.postImages}>
-          {imageUrls.map((url, index) => (
+          <View style={imageUrls.length > 1 ? [styles.photoGrid, { aspectRatio: imageUrls.length === 2 ? 2 : 1 }] : undefined}>
+          {imageUrls.slice(0, 4).map((url, index) => (
             <TouchableOpacity
               key={index}
               onPress={() => handleImagePress(index)}
               activeOpacity={0.9}
+              style={imageUrls.length > 1 ? [styles.photoTile,
+                imageUrls.length === 2 && styles.photoTileTwo,
+                imageUrls.length === 3 && index === 0 && styles.photoTileWide] : undefined}
+              accessibilityRole="button"
+              accessibilityLabel={index === 3 && imageUrls.length > 4
+                ? `Open photo ${index + 1} of ${imageUrls.length}, with ${imageUrls.length - 4} more photos`
+                : `Open photo ${index + 1} of ${imageUrls.length}`}
             >
               <Image
                 source={{ uri: url }}
-                style={styles.postImage}
-                resizeMode="contain"
+                style={imageUrls.length > 1 ? styles.photoThumbnail : styles.postImage}
+                resizeMode={imageUrls.length > 1 ? 'cover' : 'contain'}
               />
+              {index === 3 && imageUrls.length > 4 && (
+                <View style={styles.photoOverlay} pointerEvents="none">
+                  <Text style={styles.photoOverlayText}>+{imageUrls.length - 4}</Text>
+                </View>
+              )}
             </TouchableOpacity>
           ))}
+          </View>
         </View>
       )}
 
@@ -816,17 +837,33 @@ function PostCard({
             <TouchableOpacity
               onPress={() => setImageModalVisible(false)}
               style={styles.modalCloseButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close photo viewer"
             >
               <Text style={styles.modalCloseText}>✕</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.modalContent}>
-            {imageUrls.length > 0 && (
-              <Image
-                source={{ uri: imageUrls[selectedImageIndex] }}
-                style={styles.modalImage}
-                resizeMode="contain"
+            {imageModalVisible && imageUrls.length > 0 && (
+              <FlatList
+                ref={imageListRef}
+                data={imageUrls}
+                horizontal
+                pagingEnabled
+                style={{ width: screenWidth }}
+                contentContainerStyle={{ alignItems: 'center' }}
+                showsHorizontalScrollIndicator={false}
+                initialScrollIndex={selectedImageIndex}
+                getItemLayout={(_, index) => ({ length: screenWidth, offset: screenWidth * index, index })}
+                keyExtractor={(_, index) => String(index)}
+                onMomentumScrollEnd={(event) => {
+                  const index = Math.round(event.nativeEvent.contentOffset.x / screenWidth);
+                  setSelectedImageIndex(Math.max(0, Math.min(index, imageUrls.length - 1)));
+                }}
+                renderItem={({ item: url }) => (
+                  <Image source={{ uri: url }} style={{ width: screenWidth, height: screenHeight * 0.7 }} resizeMode="contain" />
+                )}
               />
             )}
           </View>
@@ -836,6 +873,9 @@ function PostCard({
               <TouchableOpacity
                 onPress={handlePreviousImage}
                 disabled={selectedImageIndex === 0}
+                accessibilityRole="button"
+                accessibilityLabel="Previous photo"
+                accessibilityState={{ disabled: selectedImageIndex === 0 }}
                 style={[
                   styles.modalNavButton,
                   selectedImageIndex === 0 && styles.modalNavButtonDisabled,
@@ -846,6 +886,9 @@ function PostCard({
               <TouchableOpacity
                 onPress={handleNextImage}
                 disabled={selectedImageIndex === imageUrls.length - 1}
+                accessibilityRole="button"
+                accessibilityLabel="Next photo"
+                accessibilityState={{ disabled: selectedImageIndex === imageUrls.length - 1 }}
                 style={[
                   styles.modalNavButton,
                   selectedImageIndex === imageUrls.length - 1 && styles.modalNavButtonDisabled,
@@ -976,6 +1019,21 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     gap: 8,
   },
+  photoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignContent: 'space-between',
+  },
+  photoTile: { width: '49.5%', height: '49.5%', borderRadius: 8, overflow: 'hidden' },
+  photoTileTwo: { height: '100%' },
+  photoTileWide: { width: '100%' },
+  photoThumbnail: { width: '100%', height: '100%', backgroundColor: '#f0f0f0' },
+  photoOverlay: {
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  photoOverlayText: { color: '#fff', fontSize: 28, fontWeight: '700' },
   postImage: {
     width: '100%',
     minHeight: 200,
@@ -1144,6 +1202,10 @@ const styles = StyleSheet.create({
   },
   modalCloseButton: {
     padding: 8,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalCloseText: {
     color: '#fff',
@@ -1154,10 +1216,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  modalImage: {
-    width: Dimensions.get('window').width,
-    height: Dimensions.get('window').height * 0.7,
   },
   modalNavigation: {
     flexDirection: 'row',
