@@ -135,7 +135,9 @@ class Coral_Activity_Enhancements {
             return;
         }
 
-        register_rest_field('activity', 'link_preview', array(
+        // BP_REST_Activity_Endpoint uses bp_activity as its schema title.
+        // Retain the original key for endpoints using the unprefixed type.
+        register_rest_field(array('bp_activity', 'activity'), 'link_preview', array(
             'get_callback' => array($this, 'rest_get_link_preview'),
             'schema'       => array(
                 'description' => __('Open Graph preview of the first link in the activity.', 'coral-social-api'),
@@ -252,37 +254,87 @@ class Coral_Activity_Enhancements {
     public function rest_get_link_preview($object) {
         $id = (int) $this->field_value($object, 'id');
         $type = $this->field_value($object, 'type');
-        if (!$id || 'activity_comment' === $type) {
+        if (!$id || 'activity_comment' === $type || 'activity_share' === $type) {
             return null;
-        }
-
-        $preview = $this->get_site_link_preview($id);
-        if ($preview) {
-            return $preview;
         }
 
         $stored = bp_activity_get_meta($id, self::PREVIEW_META_KEY, true);
-        if (is_array($stored)) {
-            return !empty($stored['none']) ? null : $this->public_preview($stored);
+        $site = $this->get_site_link_preview($id);
+        if (!empty($site['image'])) {
+            return $site;
+        }
+        $known = is_array($stored) && empty($stored['none']) ? $this->public_preview($stored) : null;
+        if ($site && $known && $site['url'] !== $known['url']) {
+            return $site;
+        }
+        $fallback = !empty($known['image']) ? $known : ($site ?: $known);
+        if (!empty($fallback['image']) || $this->lazy_fetches >= self::LAZY_FETCH_BUDGET) {
+            return $fallback;
         }
 
-        // Older posts (including website posts whose preview meta format we
-        // don't know) get a preview lazily, a few per request.
-        if ($this->lazy_fetches >= self::LAZY_FETCH_BUDGET) {
-            return null;
+        // A failed request or a text-only card must not suppress an image forever.
+        if (is_array($stored) && !empty($stored['retry_after']) && $stored['retry_after'] > time()) {
+            return $fallback;
         }
-
         $content = $this->field_value($object, 'content');
-        $html = is_array($content) ? (isset($content['raw']) ? $content['raw'] : (isset($content['rendered']) ? $content['rendered'] : '')) : (string) $content;
-        $url = $this->first_url($html);
+        $html = is_array($content) ? ($content['raw'] ?? $content['rendered'] ?? '') : (string) $content;
+        $url = $site['url'] ?? $this->first_url($html);
         if (!$url) {
-            bp_activity_update_meta($id, self::PREVIEW_META_KEY, array('none' => true, 'url' => ''));
-            return null;
+            return $fallback;
         }
 
         $this->lazy_fetches++;
-        $preview = $this->store_preview_for_url($id, $url);
-        return $preview ? $this->public_preview($preview) : null;
+        $preview = $this->store_preview_for_url($id, $url, !empty($stored['app_post']));
+        return $preview ? $this->public_preview($preview) : $fallback;
+    }
+
+    /** Youzify stores an encoded serialized array, including on older website posts. */
+    private function youzify_preview($activity_id) {
+        $data = bp_activity_get_meta($activity_id, 'url_preview', true);
+        if (is_string($data) && '' !== $data) {
+            $raw = is_serialized($data) ? $data : base64_decode($data, true);
+            $data = $raw && is_serialized($raw) ? @unserialize($raw, array('allowed_classes' => false)) : null;
+        }
+        if (!is_array($data) || empty($data['link'])) {
+            return null;
+        }
+        $data = array_filter($data, 'is_string');
+        return $this->public_preview(array(
+            'url'         => $data['link'] ?? '',
+            'image'       => $data['image'] ?? '',
+            'title'       => $data['title'] ?? '',
+            'description' => $data['description'] ?? '',
+            'site_name'   => $data['site'] ?? '',
+        ));
+    }
+
+    /**
+     * Youzify_Wall::get_activity_url_preview reads url_preview, not the
+     * BuddyPress mirror. Only replace a value still identical to our last write.
+     */
+    private function sync_youzify_preview($id, $previous, $preview) {
+        $existing = bp_activity_get_meta($id, 'url_preview', true);
+        if ($existing && (!is_string($existing) || empty($previous['youzify_hash'])
+            || !hash_equals($previous['youzify_hash'], hash('sha256', $existing)))) {
+            return null;
+        }
+        if (!$preview) {
+            if ($existing) {
+                bp_activity_delete_meta($id, 'url_preview');
+            }
+            return null;
+        }
+        // The wall prints these strings directly, including a single-quoted src.
+        $encoded = base64_encode(serialize(array(
+            'use_thumbnail' => 'off',
+            'link'          => $preview['url'],
+            'image'         => str_replace("'", '%27', $preview['image']),
+            'title'         => esc_html($preview['title']),
+            'description'   => esc_html($preview['description']),
+            'site'          => esc_html($preview['site_name']),
+        )));
+        bp_activity_update_meta($id, 'url_preview', $encoded);
+        return hash('sha256', $encoded);
     }
 
     /**
@@ -290,6 +342,11 @@ class Coral_Activity_Enhancements {
      * any, normalized to {url, title, description, image, site_name}.
      */
     private function get_site_link_preview($activity_id) {
+        $native = $this->youzify_preview($activity_id);
+        if ($native) {
+            return $native;
+        }
+
         $meta_keys = apply_filters('coral_link_preview_meta_keys', array(
             '_link_preview_data',
             'bp_activity_link_preview_data',
@@ -365,7 +422,7 @@ class Coral_Activity_Enhancements {
         if (!$this->is_rest_request() || !is_object($activity) || empty($activity->id)) {
             return;
         }
-        if (!in_array($activity->type, apply_filters('coral_link_preview_activity_types', array('activity_update', 'activity_status', 'activity_share')), true)) {
+        if (!in_array($activity->type, apply_filters('coral_link_preview_activity_types', array('activity_update', 'activity_status', 'activity_photo')), true)) {
             return;
         }
 
@@ -374,6 +431,7 @@ class Coral_Activity_Enhancements {
         $stored_url = is_array($stored) && isset($stored['url']) ? $stored['url'] : null;
 
         if (!$url) {
+            $this->sync_youzify_preview($activity->id, $stored, null);
             if (is_array($stored) && !empty($stored['mirrored'])) {
                 bp_activity_delete_meta($activity->id, apply_filters('coral_link_preview_mirror_meta_key', '_link_preview_data'));
             }
@@ -381,28 +439,40 @@ class Coral_Activity_Enhancements {
             return;
         }
 
-        if ($stored_url === $url) {
+        if ($stored_url === $url && !empty($stored['app_post'])
+            && (!empty($stored['image']) || ($stored['retry_after'] ?? 0) > time())) {
             return;
         }
 
-        $this->store_preview_for_url($activity->id, $url);
+        $this->store_preview_for_url($activity->id, $url, true);
     }
 
     /** Fetch Open Graph data for $url and save it on the activity. */
-    private function store_preview_for_url($activity_id, $url) {
+    private function store_preview_for_url($activity_id, $url, $app_post) {
         $previous = bp_activity_get_meta($activity_id, self::PREVIEW_META_KEY, true);
         $owns_mirror = is_array($previous) && !empty($previous['mirrored']);
         $mirror_key = apply_filters('coral_link_preview_mirror_meta_key', '_link_preview_data');
 
         $preview = $this->fetch_open_graph($url);
 
+        if (!$preview && is_array($previous) && empty($previous['none']) && $url === ($previous['url'] ?? null)) {
+            $preview = $this->public_preview($previous);
+        }
+        $state = array('app_post' => $app_post);
+        if (empty($preview['image'])) {
+            $state['retry_after'] = time() + ($preview ? DAY_IN_SECONDS : HOUR_IN_SECONDS);
+        }
+        if ($app_post) {
+            $state['youzify_hash'] = $this->sync_youzify_preview($activity_id, $previous, $preview);
+        }
         if (!$preview) {
             if ($owns_mirror && $mirror_key) {
                 bp_activity_delete_meta($activity_id, $mirror_key);
             }
-            bp_activity_update_meta($activity_id, self::PREVIEW_META_KEY, array('none' => true, 'url' => $url));
+            bp_activity_update_meta($activity_id, self::PREVIEW_META_KEY, $state + array('none' => true, 'url' => $url));
             return null;
         }
+        $preview = $state + $preview;
 
         // Also save it in the BuddyBoss / BuddyPress link-preview format —
         // unless the website stored its own there — so website templates that
@@ -448,15 +518,18 @@ class Coral_Activity_Enhancements {
         $masked = preg_replace_callback('/<a\b.*?<\/a>|<[^>]+>/is', function ($match) {
             return str_repeat(' ', strlen($match[0]));
         }, $html);
-        if (preg_match_all('#https?://[^\s<>"\']+#i', $masked, $plain, PREG_OFFSET_CAPTURE)) {
+        if (preg_match_all('#\b(?:https?://|www\.)[^\s<>"\']+#i', $masked, $plain, PREG_OFFSET_CAPTURE)) {
             foreach ($plain[0] as $match) {
-                $candidates[$match[1]] = rtrim($match[0], '.,;:!?)]}');
+                $candidates[$match[1]] = rtrim(html_entity_decode($match[0], ENT_QUOTES, 'UTF-8'), '.,;:!?)]}');
             }
         }
         ksort($candidates);
 
         $site_host = wp_parse_url(home_url(), PHP_URL_HOST);
         foreach ($candidates as $candidate) {
+            if (0 === stripos($candidate, 'www.')) {
+                $candidate = 'https://' . $candidate;
+            }
             $candidate = esc_url_raw(trim($candidate), array('http', 'https'));
             if (!$candidate) {
                 continue;
@@ -477,7 +550,7 @@ class Coral_Activity_Enhancements {
 
     /** Fetch a page and read its Open Graph / Twitter / HTML meta. */
     private function fetch_open_graph($url) {
-        $cache_key = 'coral_og_' . md5($url);
+        $cache_key = 'coral_og_v2_' . md5($url);
         $cached = get_transient($cache_key);
         if (is_array($cached)) {
             return empty($cached['none']) ? $cached : null;
@@ -511,16 +584,38 @@ class Coral_Activity_Enhancements {
         }
         $description = $this->first_non_empty($meta, array('og:description', 'twitter:description', 'description'));
         $image = $this->first_non_empty($meta, array('og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src'));
+        if (!$image && preg_match_all('/<link\b[^>]*>/i', $html, $links)) {
+            foreach ($links[0] as $tag) {
+                if (preg_match('/\brel\s*=\s*["\']image_src["\']/i', $tag)
+                    && preg_match('/\bhref\s*=\s*["\']([^"\']+)["\']/i', $tag, $href)) {
+                    $image = $href[1];
+                    break;
+                }
+            }
+        }
+        // Some publishers only identify a lead image via schema.org.
+        if (!$image && preg_match_all('/<(?:img|meta)\b[^>]*>/i', $html, $tags)) {
+            foreach ($tags[0] as $tag) {
+                if (preg_match('/\bitemprop\s*=\s*["\']image["\']/i', $tag)
+                    && preg_match('/\s(?:content|src)\s*=\s*["\']([^"\']+)["\']/i', $tag, $src)) {
+                    $image = $src[1];
+                    break;
+                }
+            }
+        }
+        $image = html_entity_decode($image, ENT_QUOTES, 'UTF-8');
         if ($image && class_exists('WP_Http') && method_exists('WP_Http', 'make_absolute_url')) {
             $image = WP_Http::make_absolute_url($image, $url);
         }
+        // Validate the image separately from the page it came from.
+        $image = $image && wp_http_validate_url($image) ? esc_url_raw($image, array('https', 'http')) : '';
         $canonical = $this->first_non_empty($meta, array('og:url'));
 
         $preview = array(
             'url'         => $url,
             'title'       => html_entity_decode(wp_strip_all_tags($title), ENT_QUOTES, 'UTF-8'),
             'description' => html_entity_decode(wp_strip_all_tags($description), ENT_QUOTES, 'UTF-8'),
-            'image'       => $image ? esc_url_raw($image) : '',
+            'image'       => $image,
             'site_name'   => html_entity_decode(wp_strip_all_tags($this->first_non_empty($meta, array('og:site_name'))), ENT_QUOTES, 'UTF-8'),
             'canonical'   => $canonical ? esc_url_raw($canonical) : '',
             'fetched_at'  => time(),
@@ -560,7 +655,7 @@ class Coral_Activity_Enhancements {
             }
             $name = strtolower(trim($key[1]));
             $content = isset($value[3]) && '' !== $value[3] ? $value[3] : $value[2];
-            if (!isset($meta[$name])) {
+            if (empty($meta[$name])) {
                 $meta[$name] = $content;
             }
         }

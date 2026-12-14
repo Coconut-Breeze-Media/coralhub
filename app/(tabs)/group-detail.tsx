@@ -14,7 +14,7 @@ import {
   MAX_POST_IMAGES,
   type SelectedImageAttachment,
 } from '../../lib/imageAttachment';
-import { htmlToPlainText, normalizeBareUrlsInText, normalizeExternalUrl, postLinkMarkup } from '../../lib/postContent';
+import { normalizeBareUrlsInText, normalizeExternalUrl, postLinkMarkup } from '../../lib/postContent';
 import {
   useGroup, useGroupActivityInfinite, useGroupMembersInfinite,
   useJoinGroup, useLeaveGroup, useDeleteGroup,
@@ -26,6 +26,7 @@ import { useMember } from '../../hooks/useMembers';
 import { useCreateGroupPost, useLikePost, useUpdatePost, useDeletePost } from '../../hooks/useActivity';
 import { brandHeaderTitle } from '../../components/AppHeader';
 import PostCard from '../../components/PostCard';
+import { editablePostText } from '../../lib/linkPreview';
 import PostActionModals from '../../components/PostActionModals';
 import ComposerAvatar from '../../components/ComposerAvatar';
 import { useState, useEffect, useRef } from 'react';
@@ -329,7 +330,7 @@ export default function GroupDetailScreen() {
       content = item.content.raw || item.content.rendered || '';
     }
     setEditingPost(item);
-    setEditContent(htmlToPlainText(content));
+    setEditContent(editablePostText(content));
     setIsEditModalVisible(true);
   };
 

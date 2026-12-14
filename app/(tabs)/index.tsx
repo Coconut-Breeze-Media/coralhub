@@ -33,7 +33,6 @@ import {
   type SelectedImageAttachment,
 } from '../../lib/imageAttachment';
 import {
-  htmlToPlainText,
   normalizeBareUrlsInText,
   normalizeExternalUrl,
   postLinkMarkup,
@@ -42,6 +41,7 @@ import RequireAuth from '../../components/RequireAuth';
 import MentionInput from '../../components/MentionInput';
 import ComposerAvatar from '../../components/ComposerAvatar';
 import PostCard from '../../components/PostCard';
+import { editablePostText } from '../../lib/linkPreview';
 import PostActionModals from '../../components/PostActionModals';
 import ScrollToTopButton from '../../components/ScrollToTopButton';
 import FilterDropdown, { type FilterOption } from '../../components/FilterDropdown';
@@ -461,7 +461,7 @@ function CommunityScreen() {
       content = item.content.raw || item.content.rendered || '';
     }
     setEditingPost(item);
-    setEditContent(htmlToPlainText(content));
+    setEditContent(editablePostText(content));
     setIsEditModalVisible(true);
   }, []);
 
