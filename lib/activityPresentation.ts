@@ -1,5 +1,15 @@
 import type { BPActivity, BPActivityComment } from '../types';
 
+/** Absolute dates keep old and shared activity unambiguous across years. */
+export function formatActivityDate(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Date unavailable';
+  const day = date.getDate();
+  const month = date.toLocaleDateString('en-GB', { month: 'short' });
+  const time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return `${day} ${month} ${date.getFullYear()}, ${time}`;
+}
+
 function countCommentTree(comments: BPActivityComment[] | undefined): number {
   if (!Array.isArray(comments)) return 0;
   return comments.reduce(

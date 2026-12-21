@@ -23,9 +23,11 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import CommentsModal from './CommentsModal';
+import { formatActivityDate } from '../lib/activityPresentation';
 import ShareButton from './ShareButton';
 import { useMember } from '../hooks/useMembers';
-import { fetchOpenGraphPreview } from '../lib/linkPreview';
+import { fetchOpenGraphPreview, normalizeLinkPreview } from '../lib/linkPreview';
+import { previewDescription, splitActivityLinkContent } from '../lib/activityLinkContent';
 import { useActivityById } from '../hooks/useActivity';
 import {
   canonicalImageUrlKey,
@@ -79,7 +81,7 @@ function stripUnavailableShareFallback(text: string): string {
 }
 
 function getContentText(content: string | { rendered: string; raw?: string }): string {
-  let html = getContentHtml(content);
+  let html = splitActivityLinkContent(getContentHtml(content)).html;
 
   // WordPress renders emoji as <img class="wp-smiley|emoji" alt="😊"> (and
   // plugins use Twemoji/EmojiOne images). Keep the unicode alt character in
@@ -112,6 +114,7 @@ function getContentText(content: string | { rendered: string; raw?: string }): s
 
   return text
     .replace(/[ \t]+/g, ' ')
+    .replace(/^ +| +$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -162,16 +165,11 @@ function getSharedActivityId(activity: BPActivity): number | null {
 }
 
 function getLinkPreview(activity: BPActivity | undefined): ActivityLinkPreview | null {
-  const preview = activity?.link_preview;
-  const url = preview?.url ? normalizeExternalUrl(preview.url) : null;
-  if (!preview || !url || (!preview.title && !preview.description && !preview.image)) return null;
-  return {
-    ...preview,
-    url,
-    title: preview.title ? decodeHtmlEntities(preview.title) : undefined,
-    description: preview.description ? decodeHtmlEntities(preview.description) : undefined,
-    image: toAbsoluteUrl(preview.image),
-  };
+  if (!activity) return null;
+  const embedded = splitActivityLinkContent(getContentHtml(activity.content)).preview;
+  const fromApi = activity.link_preview;
+  return normalizeLinkPreview(fromApi ? { ...fromApi, image: toAbsoluteUrl(fromApi.image) } : null)
+    || normalizeLinkPreview(embedded);
 }
 
 function getLinkHostname(url: string): string {
@@ -190,7 +188,7 @@ function getUserNameFromTitle(title: string | undefined): string {
 
 // Helper function to extract image URLs from HTML content
 function extractImageUrls(content: string | { rendered: string; raw?: string } | null | undefined): string[] {
-  const html = getContentHtml(content);
+  const html = splitActivityLinkContent(getContentHtml(content)).html;
 
   const imageUrls: string[] = [];
   const imageExtensions = /\.(jpg|jpeg|png|gif|webp)(\?[^"']*)?$/i;
@@ -255,6 +253,7 @@ function extractAllLinks(content: string | { rendered: string; raw?: string } | 
   const hrefRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m: RegExpExecArray | null;
   while ((m = hrefRegex.exec(html)) !== null) {
+    if (/\bclass=["'][^"']*\bmention\b/i.test(m[0])) continue;
     const url = normalizeExternalUrl(decodeHtmlEntities(m[1]));
     if (!url) continue;
     if (!skip(url) && !seenUrls.has(url)) {
@@ -371,12 +370,43 @@ function ExpandablePostText({
   );
 }
 
+/** Keep async results attached to their URL when recycled feed cards change. */
+function usePostLinkPreview(activity: BPActivity | undefined) {
+  const stored = useMemo(() => getLinkPreview(activity), [activity]);
+  const target = activity ? extractAllLinks(activity.content)[0]?.url || stored?.url : undefined;
+  const [result, setResult] = useState<{ url: string; preview: ActivityLinkPreview | null } | null>(null);
+  const [failedStoredImage, setFailedStoredImage] = useState<string | null>(null);
+  const storedImageFailed = !!stored?.image && stored.image === failedStoredImage;
+  // A stale website image must not suppress discovery from the article itself.
+  const fetchTarget = !stored?.image || storedImageFailed ? target : undefined;
+  useEffect(() => {
+    if (!fetchTarget) return;
+    let active = true;
+    fetchOpenGraphPreview(fetchTarget).then((preview) => {
+      if (active) setResult({ url: fetchTarget, preview });
+    });
+    return () => { active = false; };
+  }, [fetchTarget]);
+  const fetched = result && result.url === fetchTarget ? result.preview : null;
+  return {
+    preview: stored?.image && !storedImageFailed ? stored : fetched || stored || (target ? { url: target } : null),
+    loading: !!fetchTarget && result?.url !== fetchTarget && (!stored || stored.title === 'Link preview unavailable'),
+    imageFailed: (image: string) => {
+      if (image === stored?.image) setFailedStoredImage(image);
+    },
+  };
+}
+
 /** Open Graph preview card for the first link in a post (title, image, site). */
 function LinkPreviewCard({
   preview,
   onPress,
+  loading = false,
+  onImageFailed,
 }: {
   preview: ActivityLinkPreview;
+  loading?: boolean;
+  onImageFailed: (image: string) => void;
   onPress: (url: string) => void;
 }) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
@@ -395,10 +425,16 @@ function LinkPreviewCard({
           source={{ uri: preview.image }}
           style={styles.linkPreviewImage}
           resizeMode="cover"
-          onError={() => setFailedImage(preview.image || null)}
+          onError={() => {
+            setFailedImage(preview.image || null);
+            if (preview.image) onImageFailed(preview.image);
+          }}
         />
       ) : null}
       <View style={styles.linkPreviewBody}>
+        {!preview.title && !preview.description && !showImage ? (
+          <Text style={styles.linkPreviewTitle}>{loading ? 'Loading link preview…' : 'Link preview unavailable'}</Text>
+        ) : null}
         {preview.title ? (
           <Text style={styles.linkPreviewTitle} numberOfLines={2}>
             {preview.title}
@@ -406,7 +442,7 @@ function LinkPreviewCard({
         ) : null}
         {preview.description ? (
           <Text style={styles.linkPreviewDescription} numberOfLines={3}>
-            {preview.description}
+            {previewDescription(preview.description)}
           </Text>
         ) : null}
         <Text style={styles.linkPreviewHost} numberOfLines={1}>
@@ -475,27 +511,8 @@ function PostCard({
 
   // HTML parsing is several regex passes. Memoize it so parent state
   // (composer text, scroll position) does not re-parse every card.
-  const linkPreview = useMemo(() => getLinkPreview(item), [item]);
-  const [clientPreview, setClientPreview] = useState<ActivityLinkPreview | null>(null);
-  const previewTarget = !linkPreview?.image ? extractAllLinks(item.content)[0]?.url : null;
-  useEffect(() => {
-    if (!previewTarget) {
-      setClientPreview(null);
-      return;
-    }
-    let cancelled = false;
-    fetchOpenGraphPreview(previewTarget).then((preview) => {
-      if (!cancelled) setClientPreview(preview);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [previewTarget]);
-  const shownLinkPreview = linkPreview?.image
-    ? linkPreview
-    : clientPreview?.image || clientPreview?.title
-      ? { ...linkPreview, ...clientPreview, url: clientPreview.url || linkPreview?.url || previewTarget || '' }
-      : linkPreview;
+  const { preview: shownLinkPreview, loading: isPreviewLoading, imageFailed: handlePreviewImageFailed } = usePostLinkPreview(isSharedPost ? undefined : item);
+  const { preview: sharedPreview, loading: isSharedPreviewLoading, imageFailed: handleSharedPreviewImageFailed } = usePostLinkPreview(sharedActivity || undefined);
   const parsedContent = useMemo(() => {
     return {
       displayText: isSharedPost ? getShareIntroText(item.content) : getContentText(item.content),
@@ -515,14 +532,13 @@ function PostCard({
         linkPreview: null as ActivityLinkPreview | null,
       };
     }
-    const sharedPreview = getLinkPreview(sharedActivity);
     return {
       imageUrls: activityImageUrls(sharedActivity, sharedPreview?.image),
       links: extractAllLinks(sharedActivity.content),
       text: getContentText(sharedActivity.content),
       linkPreview: sharedPreview,
     };
-  }, [sharedActivity]);
+  }, [sharedActivity, sharedPreview]);
   const sharedLinkPreview = parsedShared.linkPreview;
   const sharedImageUrls = parsedShared.imageUrls;
   const sharedLinks = parsedShared.links;
@@ -631,12 +647,7 @@ function PostCard({
               ) : null}
             </Text>
             <Text style={styles.postDate}>
-              {new Date(item.date).toLocaleDateString('en-US', {
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              {formatActivityDate(item.date)}
             </Text>
           </View>
         </View>
@@ -702,7 +713,7 @@ function PostCard({
 
       {shownLinkPreview ? (
         <View style={styles.linkPreviewWrapper}>
-          <LinkPreviewCard preview={shownLinkPreview} onPress={handleLinkPress} />
+          <LinkPreviewCard preview={shownLinkPreview} loading={isPreviewLoading} onImageFailed={handlePreviewImageFailed} onPress={handleLinkPress} />
         </View>
       ) : null}
 
@@ -727,12 +738,7 @@ function PostCard({
                     {sharedUserName || 'Post'}
                   </Text>
                   <Text style={styles.sharedPostDate}>
-                    {new Date(sharedActivity.date).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {formatActivityDate(sharedActivity.date)}
                   </Text>
                 </View>
               </View>
@@ -755,7 +761,7 @@ function PostCard({
 
               {sharedLinkPreview ? (
                 <View style={styles.sharedLinkPreviewWrapper}>
-                  <LinkPreviewCard preview={sharedLinkPreview} onPress={handleLinkPress} />
+                  <LinkPreviewCard preview={sharedLinkPreview} loading={isSharedPreviewLoading} onImageFailed={handleSharedPreviewImageFailed} onPress={handleLinkPress} />
                 </View>
               ) : null}
 
@@ -801,12 +807,7 @@ function PostCard({
           textColor="#737373"
           previewAuthorName={userName}
           previewAuthorAvatarUrl={userAvatar}
-          previewTimeLabel={new Date(item.date).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+          previewTimeLabel={formatActivityDate(item.date)}
           previewText={displayText}
           previewImageUrl={imageUrls[0] || sharedImageUrls[0] || shownLinkPreview?.image || sharedLinkPreview?.image}
           previewLinkUrl={links[0]?.url || sharedLinks[0]?.url || item.link}

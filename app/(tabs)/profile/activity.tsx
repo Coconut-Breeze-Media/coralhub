@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useCurrentMember, useUserActivity } from '../../../hooks';
 import { useState } from 'react';
 import { htmlToPlainText } from '../../../lib/postContent';
+import { formatActivityDate } from '../../../lib/activityPresentation';
 
 // Activity type labels for better display
 const ACTIVITY_TYPE_LABELS: Record<string, string> = {
@@ -56,30 +57,6 @@ export default function ActivityScreen() {
   const getActivityIcon = (type: string): keyof typeof Ionicons.glyphMap => {
     return ACTIVITY_TYPE_ICONS[type] || 'ellipse-outline';
   };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffInMs = now.getTime() - date.getTime();
-    const diffInHours = Math.floor(diffInMs / (1000 * 60 * 60));
-    const diffInDays = Math.floor(diffInHours / 24);
-
-    if (diffInHours < 1) {
-      const diffInMinutes = Math.floor(diffInMs / (1000 * 60));
-      return diffInMinutes <= 1 ? 'Just now' : `${diffInMinutes} minutes ago`;
-    } else if (diffInHours < 24) {
-      return diffInHours === 1 ? '1 hour ago' : `${diffInHours} hours ago`;
-    } else if (diffInDays < 7) {
-      return diffInDays === 1 ? '1 day ago' : `${diffInDays} days ago`;
-    } else {
-      return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
-    }
-  };
-
   return (
     <View style={{ flex: 1, backgroundColor: '#f9fafb' }}>
       {/* Content */}
@@ -193,7 +170,7 @@ export default function ActivityScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <Ionicons name="time-outline" size={14} color="#9ca3af" />
                       <Text style={{ fontSize: 13, color: '#9ca3af' }}>
-                        {formatDate(activity.date_recorded || activity.date)}
+                        {formatActivityDate(activity.date_recorded || activity.date)}
                       </Text>
                     </View>
                   </View>

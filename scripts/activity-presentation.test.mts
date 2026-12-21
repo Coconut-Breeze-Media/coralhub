@@ -38,3 +38,8 @@ assert.deepEqual(
 );
 
 console.log('ok - activity presentation');
+
+const { formatActivityDate } = await import('../lib/activityPresentation.ts');
+assert.equal(formatActivityDate('invalid'), 'Date unavailable');
+assert.equal(formatActivityDate('2025-11-19T07:13:00'), '19 Nov 2025, 7:13 AM');
+assert.equal(formatActivityDate('2026-11-19T19:13:00'), '19 Nov 2026, 7:13 PM');

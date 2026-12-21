@@ -22,6 +22,7 @@ import type {
   BPMessageMutationResponse,
   BPMessageDeleteResponse,
 } from '../types';
+import { validateNewMessageRecipients } from './messageRecipients';
 import { encodeMessageForTransport } from './messagePresentation';
 import {
   BETTER_MESSAGES_API,
@@ -2761,6 +2762,7 @@ export async function sendMessage(
   subject: string,
   message: string
 ): Promise<BPMessageMutationResponse> {
+  recipients = validateNewMessageRecipients(recipients, jwtUserId(token));
   if (await usesBetterMessages(token)) {
     const plain = encodeMessageForTransport(message);
     const data = await bmRequest(token, '/thread/new', {

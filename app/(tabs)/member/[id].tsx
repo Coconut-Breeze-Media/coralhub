@@ -199,7 +199,7 @@ function MemberProfileScreen() {
             )}
             <TouchableOpacity
               style={[styles.outlineButton, styles.actionButton]}
-              onPress={() => router.push({ pathname: '/messages/new', params: { userId: String(member.id) } })}
+              onPress={() => router.push({ pathname: '/messages/new', params: { userId: String(member.id), composeSession: String(Date.now()) } })}
               activeOpacity={0.8}
             >
               <Ionicons name="chatbubble-outline" size={16} color={PRIMARY} />

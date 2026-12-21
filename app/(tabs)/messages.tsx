@@ -240,7 +240,7 @@ export default function MessagesScreen() {
         <Text style={{ fontSize: 24, fontWeight: '700' }}>My Messages</Text>
 
         <Pressable
-          onPress={() => router.push('/messages/new')}
+          onPress={() => router.push({ pathname: '/messages/new', params: { composeSession: String(Date.now()) } })}
           style={{
             backgroundColor: '#0077b6',
             paddingHorizontal: 14,
@@ -356,7 +356,7 @@ export default function MessagesScreen() {
             description="Start a private message with another member when you're ready."
           >
             <Pressable
-              onPress={() => router.push('/messages/new')}
+              onPress={() => router.push({ pathname: '/messages/new', params: { composeSession: String(Date.now()) } })}
               style={{
                 backgroundColor: '#0077b6',
                 paddingHorizontal: 16,
