@@ -283,7 +283,7 @@ export interface BPActivity {
   /** Legacy/custom endpoint spelling retained for response normalization. */
   comments_count?: number;
   /** BuddyPress may include the threaded comment tree when requested. */
-  comments?: BPActivityComment[];
+  comments?: BPActivityComments;
   /** Open Graph preview of the first link in the post (coral-social-api REST field). */
   link_preview?: ActivityLinkPreview | null;
   /** Photos attached by the website (Youzify and similar) that are not in the HTML. */
@@ -294,8 +294,11 @@ export interface BPActivity {
 
 export interface BPActivityComment {
   id?: number;
-  comments?: BPActivityComment[];
+  comments?: BPActivityComments;
 }
+
+/** BuddyPress serializes keyed comment trees as objects on some endpoints. */
+export type BPActivityComments = BPActivityComment[] | Record<string, BPActivityComment>;
 
 export interface ActivityLinkPreview {
   url: string;

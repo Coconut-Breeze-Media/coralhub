@@ -1037,6 +1037,7 @@ export async function getUserActivity(
       page: String(page),
       per_page: String(perPage),
       order: 'desc',
+      display_comments: 'threaded',
     });
     const res = await fetchWithTimeout(`${API}/buddypress/v1/activity?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -1463,7 +1464,7 @@ export async function getActivityById(
   token: string
 ): Promise<import('../types').BPActivity> {
   const result = await authedFetch<import('../types').BPActivity | import('../types').BPActivity[]>(
-    `/buddypress/v1/activity/${activityId}`,
+    `/buddypress/v1/activity/${activityId}?display_comments=threaded`,
     token
   );
 

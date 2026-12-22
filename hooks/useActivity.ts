@@ -21,6 +21,7 @@ import {
 } from '../lib/api';
 import type { UserSearchResult } from '../lib/api';
 import { encodeEmojiEntities } from '../lib/postContent';
+import { reconcileActivityComments } from '../lib/activityPresentation';
 import type {
   BPActivity,
   CreateActivityPayload,
@@ -617,11 +618,20 @@ export function useUpdatePost(token: string | null) {
  * @param postId - Post/activity ID to fetch comments for (null = disabled)
  */
 export function usePostComments(token: string | null, postId: number | null) {
+  const queryClient = useQueryClient();
   return useQuery<BPActivity[]>({
     queryKey: ['comments', postId],
     queryFn: async () => {
       if (!token || !postId) throw new Error('Missing token or postId');
-      return getPostComments(postId, token);
+      const comments = await getPostComments(postId, token);
+      // The panel's complete thread is also the source for visible post totals.
+      // Store the tree, not only its size, so later normalization stays consistent.
+      for (const queryKey of [['activity'], ['groups', 'activity'], ['profile', 'activity']]) {
+        queryClient.setQueriesData({ queryKey }, (data: unknown) =>
+          reconcileActivityComments(data, postId, comments)
+        );
+      }
+      return comments;
     },
     enabled: !!token && !!postId,
     staleTime: 60 * 1000,
