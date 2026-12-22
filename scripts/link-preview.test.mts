@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseOpenGraph } from '../lib/linkPreview.ts';
+import { parseOpenGraph, splitLinkCard, editablePostText } from '../lib/linkPreview.ts';
 import { activityPhotoUrls, canonicalImageUrlKey } from '../lib/postContent.ts';
 
 const html = `
@@ -119,3 +119,93 @@ assert.equal(parseOpenGraph(kingfisherHtml, kingfisherUrl)?.image, kingfisherExp
 assert.equal(normalizeLinkPreview({ url: kingfisherUrl, title: 'Reef connectivity', image: kingfisherImage })?.image, kingfisherExpected);
 assert.equal(normalizeLinkPreview({ url: kingfisherUrl, image: '//cdn.example.com/reef.jpg' })?.image, 'https://cdn.example.com/reef.jpg');
 assert.equal(normalizeLinkPreview({ url: kingfisherUrl, title: 'Reef connectivity', image: 'javascript:alert(1)' })?.image, undefined);
+
+{
+// In BuddyPress REST the entire Youzify card can be inside content.rendered.
+// The inline thumbnail is not a photo, even when its URL differs or is broken.
+const article = 'https://www.example.org/story';
+const photo = '<img src="https://example.org/my-upload.jpg">';
+const content = '<p>My trip</p>' + photo;
+const wallCard = (src: string) => '<a class="youzify-wall-link-content" rel="nofollow" href="' + article + '">' +
+  '<img loading="lazy" ' + src + ' alt="">' +
+  '<div class="youzify-wall-link-data"><div class="youzify-wall-link-title">Coral</div></div></a>';
+const metadata = { url: article, image: 'https://cdn.example.org/full.jpg' };
+for (const thumbnail of ["src='https://site.example.org/crop.jpg'", 'src="data:image/gif;base64,AA"', 'src=""']) {
+  const result = splitLinkCard(content + wallCard(thumbnail), metadata);
+  assert.equal(result.body, content);
+  assert.equal(result.preview?.image, metadata.image);
+  assert.equal(result.preview?.title, 'Coral');
+}
+const legacy = splitLinkCard(wallCard('data-src="//cdn.example.org/reef.jpg" src="blank.gif"'));
+assert.equal(legacy.body, '');
+assert.equal(editablePostText(wallCard('')), article);
+assert.equal(editablePostText('<p>' + article + '</p>' + wallCard('')), article);
+assert.equal(legacy.preview?.image, 'https://cdn.example.org/reef.jpg');
+assert.equal(legacy.preview?.url, article);
+assert.equal(splitLinkCard('<a href="' + article + '">' + photo + '</a>').body.includes(photo), true);
+assert.equal(splitLinkCard(wallCard('src="/photo.jpg"'), {url: article, title: 'Site'}).preview?.image,
+  'https://www.example.org/photo.jpg');
+assert.equal(parseOpenGraph('<meta property="og:image:url" content = "/reef.jpg?a=2&amp;b=3">', article)?.image,
+  'https://www.example.org/reef.jpg?a=2&b=3');
+assert.equal(parseOpenGraph("<link href='/fallback.jpg' rel='image_src'>", article)?.image,
+  'https://www.example.org/fallback.jpg');
+assert.equal(parseOpenGraph('<img itemprop="image" src="coral.jpg">', article)?.image,
+  'https://www.example.org/coral.jpg');
+assert.equal(parseOpenGraph('<meta property="og:image" content="javascript:void(0)">', article), null);
+
+const originalFetch = globalThis.fetch;
+const originalNow = Date.now;
+try {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    if (++calls === 1) throw new Error('temporary timeout');
+    return new Response(html, { headers: { 'content-type': 'text/html' } });
+  };
+  assert.equal(await fetchOpenGraphPreview(article), null);
+  assert.equal(await fetchOpenGraphPreview(article), null);
+  assert.equal(calls, 1);
+  Date.now = () => originalNow() + 301_000;
+  assert.equal((await fetchOpenGraphPreview(article))?.image, 'https://www.example.org/photos/reef.jpg');
+  assert.equal(calls, 2);
+} finally {
+  Date.now = originalNow;
+  globalThis.fetch = originalFetch;
+}
+console.log('ok - Youzify wall cards, preview images and retries');
+
+// Both branches must retain their behavior when API metadata and HTML differ.
+const enriched = splitLinkCard(wallCard('src="/reef.jpg"'), { url: article, title: 'API title' });
+assert.equal(enriched.preview?.title, 'API title');
+assert.equal(enriched.preview?.image, 'https://www.example.org/reef.jpg');
+const different = splitLinkCard(wallCard('src="/reef.jpg"'), { url: 'https://other.example.org/story', title: 'Other article' });
+assert.equal(different.preview?.url, 'https://other.example.org/story');
+assert.equal(different.preview?.image, undefined);
+assert.equal(different.body, '');
+const blockedCard = wallCard('').replace('>Coral<', '>Just a moment...<');
+assert.equal(splitLinkCard(blockedCard).preview, null);
+assert.equal(editablePostText(blockedCard), article);
+assert.equal(editablePostText(`<p>${article}-longer</p>` + wallCard('')), `${article}-longer\n\n${article}`);
+assert.equal(editablePostText(`<p>${article}.</p>` + wallCard('')), `${article}.`);
+assert.equal(splitLinkCard(wallCard('src="/reef.jpg"').replace('class="youzify-wall-link-content"', 'class=youzify-wall-link-content')).preview?.image,
+  'https://www.example.org/reef.jpg');
+
+const savedFetch = globalThis.fetch;
+try {
+  globalThis.fetch = async () => {
+    const response = new Response('<meta property="og:image" content="images/reef.jpg">', {
+      headers: { 'content-type': 'text/html' },
+    });
+    Object.defineProperty(response, 'url', { value: 'https://publisher.example.org/redirected/story/' });
+    return response;
+  };
+  const redirectUrl = 'https://short.example.org/reef';
+  const redirected = await fetchOpenGraphPreview(redirectUrl);
+  assert.equal(redirected?.url, redirectUrl);
+  assert.equal(redirected?.image, 'https://publisher.example.org/redirected/story/images/reef.jpg');
+  globalThis.fetch = async () => new Response(html, { headers: { 'content-type': 'application/json' } });
+  assert.equal(await fetchOpenGraphPreview('https://publisher.example.org/not-html'), null);
+} finally {
+  globalThis.fetch = savedFetch;
+}
+
+}

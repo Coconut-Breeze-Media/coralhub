@@ -2,7 +2,8 @@ import type { ActivityLinkPreview } from '../types';
 import { decodeHtmlEntities, htmlToPlainText, normalizeExternalUrl } from './postContent';
 
 function attribute(tag: string, name: string): string {
-  return tag.match(new RegExp(`\\b${name}\\s*=\\s*(["'])(.*?)\\1`, 'i'))?.[2] || '';
+  const match = tag.match(new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\\x27([^\\x27]*)\\x27|([^\\s>]+))', 'i'));
+  return (match?.[1] || match?.[2] || match?.[3] || '').trim();
 }
 
 function field(html: string, className: string): string {
@@ -20,12 +21,12 @@ export function splitActivityLinkContent(html: string): {
   let preview: ActivityLinkPreview | null = null;
   const content = html.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, (anchor) => {
     const opening = anchor.match(/^<a\b[^>]*>/i)?.[0] || '';
-    if (!/\byouzify-wall-link-content\b/.test(attribute(opening, 'class'))) return anchor;
+    if (!attribute(opening, 'class').split(/\s+/).includes('youzify-wall-link-content')) return anchor;
     const url = normalizeExternalUrl(decodeHtmlEntities(attribute(opening, 'href')));
     if (!url) return anchor;
     if (!preview) {
       const img = anchor.match(/<img\b[^>]*>/i)?.[0] || '';
-      const src = decodeHtmlEntities(attribute(img, 'src') || attribute(img, 'data-src'));
+      const src = decodeHtmlEntities(attribute(img, 'data-src') || attribute(img, 'src'));
       let image: string | undefined;
       try { image = src ? new URL(src, url).toString() : undefined; } catch { /* Keep the text card. */ }
       preview = {

@@ -26,7 +26,7 @@ import CommentsModal from './CommentsModal';
 import { formatActivityDate } from '../lib/activityPresentation';
 import ShareButton from './ShareButton';
 import { useMember } from '../hooks/useMembers';
-import { fetchOpenGraphPreview, normalizeLinkPreview } from '../lib/linkPreview';
+import { fetchOpenGraphPreview, splitLinkCard } from '../lib/linkPreview';
 import { previewDescription, splitActivityLinkContent } from '../lib/activityLinkContent';
 import { useActivityById } from '../hooks/useActivity';
 import {
@@ -38,7 +38,6 @@ import {
   normalizeExternalUrl,
   repairMojibake,
   replaceEmojiImages,
-  toAbsoluteUrl,
 } from '../lib/postContent';
 import type { ActivityLinkPreview, BPActivity, BPGroup } from '../types';
 
@@ -166,10 +165,7 @@ function getSharedActivityId(activity: BPActivity): number | null {
 
 function getLinkPreview(activity: BPActivity | undefined): ActivityLinkPreview | null {
   if (!activity) return null;
-  const embedded = splitActivityLinkContent(getContentHtml(activity.content)).preview;
-  const fromApi = activity.link_preview;
-  return normalizeLinkPreview(fromApi ? { ...fromApi, image: toAbsoluteUrl(fromApi.image) } : null)
-    || normalizeLinkPreview(embedded);
+  return splitLinkCard(getContentHtml(activity.content), activity.link_preview).preview;
 }
 
 function getLinkHostname(url: string): string {
@@ -266,7 +262,7 @@ function extractAllLinks(content: string | { rendered: string; raw?: string } | 
   const plainText = html.replace(/<[^>]+>/g, ' ');
   const urlRegex = /(?:https?:\/\/|www\.)[^\s<>"{}|\\^`[\]]+/gi;
   while ((m = urlRegex.exec(plainText)) !== null) {
-    const url = normalizeExternalUrl(m[0].replace(/[.,;:!?)}\]]+$/, ''));
+    const url = normalizeExternalUrl(decodeHtmlEntities(m[0]).replace(/[.,;:!?)}\]]+$/, ''));
     if (!url) continue;
     if (!skip(url) && !seenUrls.has(url)) {
       seenUrls.add(url);
@@ -373,7 +369,7 @@ function ExpandablePostText({
 /** Keep async results attached to their URL when recycled feed cards change. */
 function usePostLinkPreview(activity: BPActivity | undefined) {
   const stored = useMemo(() => getLinkPreview(activity), [activity]);
-  const target = activity ? extractAllLinks(activity.content)[0]?.url || stored?.url : undefined;
+  const target = activity ? stored?.url || extractAllLinks(activity.content)[0]?.url : undefined;
   const [result, setResult] = useState<{ url: string; preview: ActivityLinkPreview | null } | null>(null);
   const [failedStoredImage, setFailedStoredImage] = useState<string | null>(null);
   const storedImageFailed = !!stored?.image && stored.image === failedStoredImage;
@@ -388,8 +384,14 @@ function usePostLinkPreview(activity: BPActivity | undefined) {
     return () => { active = false; };
   }, [fetchTarget]);
   const fetched = result && result.url === fetchTarget ? result.preview : null;
+  const recovered = fetched && stored && fetched.url === stored.url ? {
+    ...fetched,
+    title: stored.title === 'Link preview unavailable' ? fetched.title : stored.title || fetched.title,
+    description: stored.description || fetched.description,
+    site_name: stored.site_name || fetched.site_name,
+  } : fetched;
   return {
-    preview: stored?.image && !storedImageFailed ? stored : fetched || stored || (target ? { url: target } : null),
+    preview: stored?.image && !storedImageFailed ? stored : recovered || stored || (target ? { url: target } : null),
     loading: !!fetchTarget && result?.url !== fetchTarget && (!stored || stored.title === 'Link preview unavailable'),
     imageFailed: (image: string) => {
       if (image === stored?.image) setFailedStoredImage(image);
@@ -713,7 +715,7 @@ function PostCard({
 
       {shownLinkPreview ? (
         <View style={styles.linkPreviewWrapper}>
-          <LinkPreviewCard preview={shownLinkPreview} loading={isPreviewLoading} onImageFailed={handlePreviewImageFailed} onPress={handleLinkPress} />
+          <LinkPreviewCard key={`${shownLinkPreview.url}|${shownLinkPreview.image || ''}`} preview={shownLinkPreview} loading={isPreviewLoading} onImageFailed={handlePreviewImageFailed} onPress={handleLinkPress} />
         </View>
       ) : null}
 
@@ -761,7 +763,7 @@ function PostCard({
 
               {sharedLinkPreview ? (
                 <View style={styles.sharedLinkPreviewWrapper}>
-                  <LinkPreviewCard preview={sharedLinkPreview} loading={isSharedPreviewLoading} onImageFailed={handleSharedPreviewImageFailed} onPress={handleLinkPress} />
+                  <LinkPreviewCard key={`${sharedLinkPreview.url}|${sharedLinkPreview.image || ''}`} preview={sharedLinkPreview} loading={isSharedPreviewLoading} onImageFailed={handleSharedPreviewImageFailed} onPress={handleLinkPress} />
                 </View>
               ) : null}
 
@@ -810,7 +812,7 @@ function PostCard({
           previewTimeLabel={formatActivityDate(item.date)}
           previewText={displayText}
           previewImageUrl={imageUrls[0] || sharedImageUrls[0] || shownLinkPreview?.image || sharedLinkPreview?.image}
-          previewLinkUrl={links[0]?.url || sharedLinks[0]?.url || item.link}
+          previewLinkUrl={shownLinkPreview?.url || sharedLinkPreview?.url || links[0]?.url || sharedLinks[0]?.url || item.link}
         />
       </View>
 

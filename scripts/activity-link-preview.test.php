@@ -15,6 +15,7 @@ function bp_activity_update_meta($id, $key, $value) { global $metadata; $metadat
 function bp_activity_delete_meta($id, $key) { global $metadata; unset($metadata[$id][$key]); }
 function wp_strip_all_tags($value) { return strip_tags($value); }
 function esc_url_raw($value, $protocols = null) { return preg_match('#^https?://#', $value) ? $value : ''; }
+function wp_http_validate_url($url) { return preg_match('#^https?://#', $url); }
 function esc_html($value) { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
 function wp_trim_words($text, $count, $suffix) { $words = preg_split('/\s+/', $text); return count($words) > $count ? implode(' ', array_slice($words, 0, $count)) . $suffix : $text; }
